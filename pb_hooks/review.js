@@ -4,8 +4,8 @@
 //   REVIEW_KEY   at least 32 characters, sent as the X-Review-Key header (not Authorization,
 //                which PocketBase reads as its own sign-in). Left out: off.
 //
-// GET  /api/community/review/queue   the themes waiting, oldest first
-// POST /api/community/review/{id}    {"decision": "approve" or "reject", "note": "why"}
+// GET  /api/community/review/queue   the themes waiting, oldest first, and the last decided
+// POST /api/community/review/{id}    {"decision": "approve", "reject" or "undo", "note": "why"}
 // GET  /review/{id}?sig=…            a theme's page while it waits (the queue gives the link)
 
 /** Fewer characters than this and the key is treated as not set. */
@@ -34,31 +34,61 @@ function siteURL(app) {
   return (app.settings().meta.appURL || "").replace(/\/+$/, "");
 }
 
-/** GET /api/community/review/queue */
+/** A time as the apps read it: 2026-12-04T10:00:00Z. */
+function iso(dt) {
+  return dt.string().replace(" ", "T").replace(/\.\d+Z$/, "Z");
+}
+
+/** A theme as the tracker shows it: its name, who shared it, its code and its bar to draw. */
+function item(app, base, theme) {
+  const community = require(`${__hooks}/community.js`);
+  const buildcode = require(`${__hooks}/buildcode.js`);
+  const creator = theme.expandedOne("creator");
+  const handle = creator ? creator.getString("handle") : "";
+  const code = theme.getString("code");
+  let bar = null;
+  try {
+    bar = community.preview(buildcode.decode(code), 340);
+  } catch (_) {
+    // A code from before a format change: shown without its bar.
+  }
+  return {
+    id: theme.id,
+    title: theme.getString("name"),
+    subtitle: handle ? "by " + handle : "",
+    detail: code,
+    created: iso(theme.getDateTime("created")),
+    preview: `${base}/review/${theme.id}?sig=${signature(theme.id)}`,
+    decide: `${base}/api/community/review/${theme.id}`,
+    bar,
+  };
+}
+
+/**
+ * GET /api/community/review/queue: the themes waiting, oldest first, and the 30 decided last
+ * (here or in the dashboard), newest first, for Undo.
+ */
 function queue(e) {
   requireKey(e);
   const base = siteURL(e.app);
-  const themes = e.app.findRecordsByFilter("themes", 'status = "pending"', "created", 100, 0);
-  e.app.expandRecords(themes, ["creator"], null);
+  const waiting = e.app.findRecordsByFilter("themes", 'status = "pending"', "created", 100, 0);
+  const decided = e.app.findRecordsByFilter("themes", 'status != "pending"', "-updated", 30, 0);
+  e.app.expandRecords(waiting.concat(decided), ["creator"], null);
   return e.json(200, {
     title: "Community themes",
-    items: themes.map((t) => {
-      const creator = t.expandedOne("creator");
-      const handle = creator ? creator.getString("handle") : "";
-      return {
-        id: t.id,
-        title: t.getString("name"),
-        subtitle: handle ? "by " + handle : "",
-        detail: t.getString("code"),
-        created: t.getDateTime("created").string().replace(" ", "T").replace(/\.\d+Z$/, "Z"),
-        preview: `${base}/review/${t.id}?sig=${signature(t.id)}`,
-        decide: `${base}/api/community/review/${t.id}`,
-      };
-    }),
+    items: waiting.map((t) => item(e.app, base, t)),
+    recent: decided.map((t) => Object.assign(item(e.app, base, t), {
+      decision: t.getString("status"),
+      note: t.getString("note"),
+      decided: iso(t.getDateTime("updated")),
+    })),
   });
 }
 
-/** POST /api/community/review/{id} */
+/**
+ * POST /api/community/review/{id}: {"decision": "approve", "reject" (with a "note") or "undo"}.
+ * Undo puts a decided theme back in the queue.
+ */
 function decide(e) {
   requireKey(e);
   let theme = null;
@@ -67,12 +97,21 @@ function decide(e) {
   } catch (_) {
     throw new NotFoundError("This theme is gone: its creator deleted it.");
   }
-  const status = theme.getString("status");
-  if (status !== "pending") return e.json(409, { status: 409, message: `It was ${status} already.`, data: {} });
   const body = e.requestInfo().body || {};
   const decision = String(body.decision || "");
-  if (decision !== "approve" && decision !== "reject") throw new BadRequestError('Send "approve" or "reject".');
+  if (decision !== "approve" && decision !== "reject" && decision !== "undo") {
+    throw new BadRequestError('Send "approve", "reject" or "undo".');
+  }
+  const status = theme.getString("status");
   const name = theme.getString("name");
+  if (decision === "undo") {
+    if (status === "pending") return e.json(409, { status: 409, message: "It's waiting for review already.", data: {} });
+    theme.set("status", "pending");
+    theme.set("note", "");
+    e.app.save(theme);
+    return e.json(200, { decision: "pending", message: `“${name}” is waiting for review again.` });
+  }
+  if (status !== "pending") return e.json(409, { status: 409, message: `It was ${status} already.`, data: {} });
   const note = String(body.note || "").replace(/\s+/g, " ").trim().substring(0, 200);
   theme.set("status", decision === "approve" ? "approved" : "rejected");
   theme.set("note", decision === "approve" ? "" : note);

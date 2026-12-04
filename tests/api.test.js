@@ -322,6 +322,7 @@ test("review: the queue and decisions need the key; the preview link is signed",
   assert.match(item.created, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
   assert.strictEqual(item.decide, `${URL}/api/community/review/${yes.id}`);
   assert.match(item.preview, new RegExp(`^${URL}/review/${yes.id}\\?sig=[0-9a-f]{32}$`));
+  assert.ok(item.bar && item.bar.height > 0 && item.bar.radius >= 0 && item.bar.alpha > 0, "the bar to draw");
   const ids = q.json.items.map((i) => i.id);
   assert.ok(ids.indexOf(yes.id) < ids.indexOf(no.id), "oldest first");
 
@@ -338,6 +339,7 @@ test("review: the queue and decisions need the key; the preview link is signed",
   assert.strictEqual((await send(yes.id, { decision: "approve" })).status, 401);
   assert.strictEqual((await send(yes.id, { decision: "approve" }, { "X-Review-Key": "wrong" })).status, 401);
   assert.strictEqual((await send(yes.id, { decision: "maybe" }, key)).status, 400);
+  assert.strictEqual((await send(yes.id, { decision: "undo" }, key)).status, 409, "nothing to undo while it waits");
   assert.strictEqual((await send("nonexistent00000", { decision: "approve" }, key)).status, 404);
 
   const approved = await send(yes.id, { decision: "approve" }, key);
@@ -359,4 +361,18 @@ test("review: the queue and decisions need the key; the preview link is signed",
   assert.strictEqual(mine.json.note, "Too close to a starter");
   const left = await api("GET", "/api/community/review/queue", { headers: key });
   assert.ok(!left.json.items.some((i) => i.id === yes.id || i.id === no.id), "decided themes leave the queue");
+  const recentNo = left.json.recent.find((i) => i.id === no.id);
+  assert.strictEqual(recentNo.decision, "rejected");
+  assert.strictEqual(recentNo.note, "Too close to a starter");
+  assert.match(recentNo.decided, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.strictEqual(left.json.recent[0].id, no.id, "newest decision first");
+  assert.strictEqual(left.json.recent.find((i) => i.id === yes.id).decision, "approved");
+
+  const undone = await send(yes.id, { decision: "undo" }, key);
+  assert.strictEqual(undone.status, 200, undone.text);
+  assert.deepStrictEqual(undone.json, { decision: "pending", message: "“Say yes” is waiting for review again." });
+  assert.strictEqual((await api("GET", `/t/${yes.id}`)).status, 404, "out of the gallery again");
+  const back = await api("GET", "/api/community/review/queue", { headers: key });
+  assert.ok(back.json.items.some((i) => i.id === yes.id));
+  assert.ok(!back.json.recent.some((i) => i.id === yes.id));
 });
