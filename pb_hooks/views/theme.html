@@ -10,6 +10,7 @@
 <meta property="og:url" content="{{.url}}">
 <meta name="theme-color" content="#07070A">
 <link rel="icon" href="data:,">
+{{if .review}}<meta name="robots" content="noindex">{{end}}
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; background: #07070A; color: #fff; overflow-x: hidden; }
@@ -83,11 +84,12 @@
   <div class="by">{{if .handle}}<span class="avatar">{{slice .handle 0 1}}</span>{{.handle}}<span class="sep">|</span>{{end}}{{.adds}}</div>
 
   <div class="actions">
-    <a class="button open" id="open" href="#get">Open in Instagram</a>
+    {{if not .review}}<a class="button open" id="open" href="#get">Open in Instagram</a>{{end}}
     <button class="button copy" id="copy" type="button"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="3" stroke="#fff" stroke-width="2" fill="none"/><path d="M16 5H7a3 3 0 0 0-3 3v9" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></svg><span>Copy code</span></button>
   </div>
   <div class="code">{{.code}}</div>
-  <div class="note" id="elsewhere" hidden>Open this link on your Android phone to try it, or copy the code into the Glass garage.</div>
+  {{if .review}}<div class="note">Not in the gallery yet. Copy the code into the Glass garage to try it on your bar.</div>
+  {{else}}<div class="note" id="elsewhere" hidden>Open this link on your Android phone to try it, or copy the code into the Glass garage.</div>
 
   <div class="get" id="get">
     <h2>Don't have it yet?</h2>
@@ -98,11 +100,14 @@
     </div>
     <a href="https://github.com/southstar21dev/southstar21-patches">Get the patches</a>
   </div>
+  {{end}}
 </main>
 <script>
   const theme = {{.app}};
   const open = document.getElementById("open");
-  if (/Android/i.test(navigator.userAgent)) {
+  if (!open) {
+    // The review page: nothing to open yet.
+  } else if (/Android/i.test(navigator.userAgent)) {
     // Patched Instagram opens the theme; without it, the fallback brings you back here, to
     // how to get it.
     open.href = "intent://theme/" + encodeURIComponent(theme.id) + "?code=" + encodeURIComponent(theme.code) +

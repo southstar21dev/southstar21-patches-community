@@ -303,31 +303,37 @@ function themePage(e) {
   if (!BOTS.test(e.request.header.get("User-Agent"))) {
     e.app.db().newQuery("UPDATE themes SET opens = opens + 1 WHERE id = {:t}").bind({ t: id }).execute();
   }
+  return e.html(200, renderTheme(e.app, theme, false));
+}
+
+/** A theme's page: its public one, or the one it has while waiting for review ([review]). */
+function renderTheme(app, theme, review) {
   let creator = null;
   try {
-    creator = e.app.findRecordById("users", theme.getString("creator"));
+    creator = app.findRecordById("users", theme.getString("creator"));
   } catch (_) {
     // Gone with its account: the theme would be gone too.
   }
+  const id = theme.id;
   const code = theme.getString("code");
-  const base = (e.app.settings().meta.appURL || "").replace(/\/+$/, "");
-  const html = $template.loadFiles(`${__hooks}/views/theme.html`).render({
+  const base = (app.settings().meta.appURL || "").replace(/\/+$/, "");
+  return $template.loadFiles(`${__hooks}/views/theme.html`).render({
     name: theme.getString("name"),
     handle: creator ? creator.getString("handle") : "",
     // The avatar's color, until the page draws the app's avatars.
     hue: (creator ? creator.getInt("avatar") : 0) * 30,
     code: code,
-    adds: theme.getInt("adds") === 1 ? "1 add" : theme.getInt("adds") + " adds",
+    adds: review ? "Waiting for review" : theme.getInt("adds") === 1 ? "1 add" : theme.getInt("adds") + " adds",
     url: base + "/t/" + id,
+    review: review,
     bar: preview(buildcode.decode(code), 340),
     // For the page's script: the link into the app is built there, as html/template
     // refuses intent:// in an href.
     app: { id: id, code: code, page: base + "/t/" + id },
   });
-  return e.html(200, html);
 }
 
 module.exports = {
-  prepareUser, prepareTheme, recountRatings, addTheme, creators, themePage, preview, top, report,
+  prepareUser, prepareTheme, recountRatings, addTheme, creators, themePage, renderTheme, preview, top, report,
   pickThemeOfTheMonth,
 };

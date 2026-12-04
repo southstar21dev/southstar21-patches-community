@@ -44,3 +44,11 @@ cronAdd("theme-of-the-month", "10 0 1 * *", () => require(`${__hooks}/community.
 routerAdd("GET", "/api/community/creators", (e) => require(`${__hooks}/community.js`).creators(e));
 
 routerAdd("GET", "/t/{id}", (e) => require(`${__hooks}/community.js`).themePage(e));
+
+// Reviewing from my issue tracker app: see review.js.
+
+routerAdd("GET", "/api/community/review/queue", (e) => require(`${__hooks}/review.js`).queue(e));
+
+routerAdd("POST", "/api/community/review/{id}", (e) => require(`${__hooks}/review.js`).decide(e));
+
+routerAdd("GET", "/review/{id}", (e) => require(`${__hooks}/review.js`).previewPage(e));

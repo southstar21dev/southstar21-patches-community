@@ -14,6 +14,7 @@ const BIN = process.env.PB_BIN || path.join(ROOT, ".bin", "pocketbase");
 const PORT = 18090 + Math.floor(Math.random() * 500);
 const URL = `http://127.0.0.1:${PORT}`;
 const CODE = "SS21-G1-Q900-1PMQ-0NM5-Q8Q";
+const REVIEW_KEY = "test-review-key-0123456789abcdefghij";
 
 let server;
 let dir;
@@ -65,6 +66,7 @@ test.before(async () => {
     GITHUB_CLIENT_SECRET: "test-github-secret",
     // The tests make more accounts and themes a minute than anyone may.
     RATE_LIMITS: "off",
+    REVIEW_KEY: REVIEW_KEY,
   });
   const args = [`--dir=${path.join(dir, "pb_data")}`, `--hooksDir=${path.join(ROOT, "pb_hooks")}`,
     `--migrationsDir=${path.join(ROOT, "pb_migrations")}`];
@@ -99,7 +101,7 @@ test("settings come from the environment", async () => {
   assert.strictEqual(settings.json.logs.maxDays, 3);
   assert.strictEqual(settings.json.logs.logIP, false);
   assert.deepStrictEqual(settings.json.rateLimits.rules.map((r) => r.label),
-    ["*:auth", "*:create", "POST /api/community/", "/t/", "/api/"]);
+    ["*:auth", "*:create", "POST /api/community/", "/t/", "/review/", "/api/"]);
   assert.strictEqual(settings.json.meta.appURL, URL);
   assert.strictEqual(settings.json.backups.cron, "");
 });
@@ -297,4 +299,64 @@ test("rankings by period, and reports once per install", async () => {
   assert.strictEqual(rows.json.totalItems, 1);
   assert.strictEqual(rows.json.items[0].reason, "Copied from someone");
   assert.strictEqual((await api("GET", "/api/collections/reports/records", { token: a.token })).status, 403);
+});
+
+test("review: the queue and decisions need the key; the preview link is signed", async () => {
+  const key = { "X-Review-Key": REVIEW_KEY };
+  assert.strictEqual((await api("GET", "/api/community/review/queue")).status, 401);
+  assert.strictEqual((await api("GET", "/api/community/review/queue", { headers: { "X-Review-Key": "wrong" } })).status, 401);
+  assert.strictEqual((await api("GET", "/api/community/review/queue", { token: admin })).status, 401);
+
+  const a = await account("reviewed@example.com");
+  const { encode } = require("../pb_hooks/buildcode.js");
+  const yes = (await shareTheme(a, "Say yes", encode({ edge_colors: 41 }))).json;
+  const no = (await shareTheme(a, "Say no", encode({ edge_colors: 42 }))).json;
+  const q = await api("GET", "/api/community/review/queue", { headers: key });
+  assert.strictEqual(q.status, 200, q.text);
+  assert.strictEqual(q.json.title, "Community themes");
+  assert.ok(q.json.items.every((i) => i.id !== undefined && i.title && i.decide && i.preview));
+  const item = q.json.items.find((i) => i.id === yes.id);
+  assert.strictEqual(item.title, "Say yes");
+  assert.strictEqual(item.subtitle, "by " + a.record.handle);
+  assert.strictEqual(item.detail, yes.code);
+  assert.match(item.created, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.strictEqual(item.decide, `${URL}/api/community/review/${yes.id}`);
+  assert.match(item.preview, new RegExp(`^${URL}/review/${yes.id}\\?sig=[0-9a-f]{32}$`));
+  const ids = q.json.items.map((i) => i.id);
+  assert.ok(ids.indexOf(yes.id) < ids.indexOf(no.id), "oldest first");
+
+  const page = await api("GET", item.preview.replace(URL, ""));
+  assert.strictEqual(page.status, 200);
+  assert.ok(page.text.includes("Waiting for review"));
+  assert.ok(page.text.includes('content="noindex"'));
+  assert.ok(!page.text.includes("Open in Instagram"));
+  assert.strictEqual((await api("GET", `/review/${yes.id}?sig=0000`)).status, 404);
+  assert.strictEqual((await api("GET", `/review/${no.id}?sig=${item.preview.split("sig=")[1]}`)).status, 404, "a signature is for one theme");
+  assert.strictEqual((await api("GET", `/t/${yes.id}`)).status, 404, "not public while it waits");
+
+  const send = (id, body, headers) => api("POST", `/api/community/review/${id}`, { body, headers });
+  assert.strictEqual((await send(yes.id, { decision: "approve" })).status, 401);
+  assert.strictEqual((await send(yes.id, { decision: "approve" }, { "X-Review-Key": "wrong" })).status, 401);
+  assert.strictEqual((await send(yes.id, { decision: "maybe" }, key)).status, 400);
+  assert.strictEqual((await send("nonexistent00000", { decision: "approve" }, key)).status, 404);
+
+  const approved = await send(yes.id, { decision: "approve" }, key);
+  assert.strictEqual(approved.status, 200, approved.text);
+  assert.deepStrictEqual(approved.json, { decision: "approved", message: "“Say yes” is in the gallery now." });
+  assert.strictEqual((await api("GET", `/api/collections/themes/records/${yes.id}`)).json.status, "approved");
+  const again = await send(yes.id, { decision: "reject" }, key);
+  assert.strictEqual(again.status, 409);
+  assert.strictEqual(again.json.message, "It was approved already.");
+  const moved = await fetch(item.preview, { redirect: "manual" });
+  assert.strictEqual(moved.status, 302);
+  assert.strictEqual(moved.headers.get("location"), `/t/${yes.id}`);
+
+  const rejected = await send(no.id, { decision: "reject", note: " Too close\nto a starter " }, key);
+  assert.strictEqual(rejected.status, 200, rejected.text);
+  assert.strictEqual(rejected.json.decision, "rejected");
+  const mine = await api("GET", `/api/collections/themes/records/${no.id}`, { token: a.token });
+  assert.strictEqual(mine.json.status, "rejected");
+  assert.strictEqual(mine.json.note, "Too close to a starter");
+  const left = await api("GET", "/api/community/review/queue", { headers: key });
+  assert.ok(!left.json.items.some((i) => i.id === yes.id || i.id === no.id), "decided themes leave the queue");
 });

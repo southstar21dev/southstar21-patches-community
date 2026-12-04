@@ -4,6 +4,8 @@
 //   APP_URL                                 https://patches.southstar21.dev
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET  Google sign-in (left out: no Google button)
 //   GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET  GitHub sign-in (left out: no GitHub button)
+//   REVIEW_KEY                              reviewing from my tracker app (see review.js; left
+//                                           out: the dashboard only)
 //   RATE_LIMITS=off                         for the tests only
 
 function env(key) {
@@ -29,6 +31,7 @@ function apply(app) {
     { label: "*:create", audience: "", duration: 60, maxRequests: 10 },
     { label: "POST /api/community/", audience: "", duration: 60, maxRequests: 30 },
     { label: "/t/", audience: "", duration: 60, maxRequests: 60 },
+    { label: "/review/", audience: "", duration: 60, maxRequests: 60 },
     { label: "/api/", audience: "", duration: 10, maxRequests: 300 },
   ];
   app.save(settings);
