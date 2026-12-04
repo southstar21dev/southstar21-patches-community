@@ -89,9 +89,9 @@ function approvedTheme(app, id) {
 function addTheme(e) {
   const id = e.request.pathValue("id");
   const install = String(e.requestInfo().body.install || "");
-  if (!/^[A-Za-z0-9_-]{16,64}$/.test(install)) throw new BadRequestError("Missing or malformed install id.");
+  checkInstall(install);
   approvedTheme(e.app, id);
-  const hash = $security.sha256("southstar21-install:" + install);
+  const hash = installHash(install);
   let seen = null;
   try {
     seen = e.app.findFirstRecordByFilter("adds", "theme = {:t} && install = {:i}", { t: id, i: hash });
@@ -114,6 +114,114 @@ function addTheme(e) {
     }
   }
   return e.json(200, { added: added, adds: e.app.findRecordById("themes", id).getInt("adds") });
+}
+
+/** The install's id as kept: a hash, so the id itself is never stored. */
+function installHash(install) {
+  return $security.sha256("southstar21-install:" + install);
+}
+
+function checkInstall(install) {
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(install)) throw new BadRequestError("Missing or malformed install id.");
+}
+
+/** When a period starts, as PocketBase writes dates: the week (7 days) or the month (UTC). */
+function periodStart(period, now) {
+  const pad = (n) => (n < 10 ? "0" : "") + n;
+  const day = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} 00:00:00.000Z`;
+  if (period === "week") return day(new Date(now.getTime() - 7 * 24 * 3600 * 1000));
+  if (period === "month") return day(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)));
+  return "";
+}
+
+/**
+ * GET /api/community/top?period=week|month|all&limit=50: approved themes ranked by the adds in
+ * the period (all: every add), with their creators, for Trending and the leaderboards.
+ */
+function top(e) {
+  const query = e.request.url.query();
+  const period = ["week", "month", "all"].indexOf(query.get("period")) >= 0 ? query.get("period") : "month";
+  let limit = parseInt(query.get("limit") || "50", 10);
+  if (!(limit > 0)) limit = 50;
+  limit = Math.min(limit, 100);
+  const since = periodStart(period, new Date());
+  const rows = arrayOf(new DynamicModel({
+    id: "", name: "", code: "", creator: "", handle: "", avatar: 0, adds: 0, period_adds: 0,
+    rating_sum: 0, rating_count: 0, month: "", created: "",
+  }));
+  e.app.db().newQuery(
+    "SELECT t.id AS id, t.name AS name, t.code AS code, t.creator AS creator, u.handle AS handle, " +
+    "u.avatar AS avatar, t.adds AS adds, t.rating_sum AS rating_sum, t.rating_count AS rating_count, " +
+    "t.month AS month, t.created AS created, " +
+    (since
+      ? "(SELECT COUNT(*) FROM adds a WHERE a.theme = t.id AND a.created >= {:since}) AS period_adds "
+      : "t.adds AS period_adds ") +
+    "FROM themes t JOIN users u ON u.id = t.creator WHERE t.status = 'approved' " +
+    "ORDER BY period_adds DESC, t.adds DESC, t.created ASC LIMIT {:limit}",
+  ).bind({ since: since, limit: limit }).all(rows);
+  const out = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = JSON.parse(JSON.stringify(rows[i]));
+    r.rank = i + 1;
+    out.push(r);
+  }
+  return e.json(200, { period: period, items: out });
+}
+
+/** POST /api/community/themes/{id}/report with {"install", "reason"}: once per install and theme. */
+function report(e) {
+  const id = e.request.pathValue("id");
+  const body = e.requestInfo().body;
+  const install = String(body.install || "");
+  checkInstall(install);
+  approvedTheme(e.app, id);
+  const reason = String(body.reason || "").replace(/\s+/g, " ").trim().substring(0, 300);
+  const hash = installHash(install);
+  let seen = null;
+  try {
+    seen = e.app.findFirstRecordByFilter("reports", "theme = {:t} && install = {:i}", { t: id, i: hash });
+  } catch (_) {
+    // A first report from this install.
+  }
+  if (!seen) {
+    const record = new Record(e.app.findCollectionByNameOrId("reports"));
+    record.set("theme", id);
+    record.set("install", hash);
+    record.set("reason", reason);
+    try {
+      e.app.save(record);
+    } catch (_) {
+      // Sent twice at once.
+    }
+  }
+  return e.json(200, { reported: true });
+}
+
+/**
+ * On the 1st: last month's most added theme becomes Theme of the Month, unless I picked one
+ * by hand already.
+ */
+function pickThemeOfTheMonth(app) {
+  const now = new Date();
+  const pad = (n) => (n < 10 ? "0" : "") + n;
+  const month = `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}`;
+  try {
+    app.findFirstRecordByData("themes", "month", month);
+    return;
+  } catch (_) {
+    // None yet.
+  }
+  const last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+  const from = `${last.getUTCFullYear()}-${pad(last.getUTCMonth() + 1)}-01 00:00:00.000Z`;
+  const to = `${month}-01 00:00:00.000Z`;
+  const rows = arrayOf(new DynamicModel({ id: "", n: 0 }));
+  app.db().newQuery(
+    "SELECT t.id AS id, (SELECT COUNT(*) FROM adds a WHERE a.theme = t.id AND a.created >= {:from} " +
+    "AND a.created < {:to}) AS n FROM themes t WHERE t.status = 'approved' AND t.month = '' " +
+    "ORDER BY n DESC, t.adds DESC LIMIT 1",
+  ).bind({ from: from, to: to }).all(rows);
+  if (rows.length === 0 || rows[0].n === 0) return;
+  app.db().newQuery("UPDATE themes SET month = {:m} WHERE id = {:id}").bind({ m: month, id: rows[0].id }).execute();
 }
 
 /** GET /api/community/creators: the 50 creators whose approved themes were added most. */
@@ -219,4 +327,7 @@ function themePage(e) {
   return e.html(200, html);
 }
 
-module.exports = { prepareUser, prepareTheme, recountRatings, addTheme, creators, themePage, preview };
+module.exports = {
+  prepareUser, prepareTheme, recountRatings, addTheme, creators, themePage, preview, top, report,
+  pickThemeOfTheMonth,
+};

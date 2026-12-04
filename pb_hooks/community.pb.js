@@ -35,6 +35,12 @@ onRecordAfterDeleteSuccess((e) => {
 
 routerAdd("POST", "/api/community/themes/{id}/add", (e) => require(`${__hooks}/community.js`).addTheme(e));
 
+routerAdd("GET", "/api/community/top", (e) => require(`${__hooks}/community.js`).top(e));
+
+routerAdd("POST", "/api/community/themes/{id}/report", (e) => require(`${__hooks}/community.js`).report(e));
+
+cronAdd("theme-of-the-month", "10 0 1 * *", () => require(`${__hooks}/community.js`).pickThemeOfTheMonth($app));
+
 routerAdd("GET", "/api/community/creators", (e) => require(`${__hooks}/community.js`).creators(e));
 
 routerAdd("GET", "/t/{id}", (e) => require(`${__hooks}/community.js`).themePage(e));

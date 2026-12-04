@@ -262,3 +262,39 @@ test("deleting an account takes its themes and ratings with it", async () => {
   assert.strictEqual((await api("GET", `/api/collections/themes/records/${mine.id}`, { token: admin })).status, 404);
   assert.strictEqual((await api("GET", `/api/collections/themes/records/${theirs.id}`)).json.rating_count, 0);
 });
+
+test("rankings by period, and reports once per install", async () => {
+  const a = await account("ranked@example.com");
+  const { encode } = require("../pb_hooks/buildcode.js");
+  const one = (await shareTheme(a, "Ranked one", encode({ edge_colors: 10 }))).json;
+  const two = (await shareTheme(a, "Ranked two", encode({ edge_colors: 20 }))).json;
+  for (const t of [one, two]) {
+    await api("PATCH", `/api/collections/themes/records/${t.id}`, { token: admin, body: { status: "approved" } });
+  }
+  for (const install of ["rank-install-0001", "rank-install-0002"]) {
+    await api("POST", `/api/community/themes/${two.id}/add`, { body: { install } });
+  }
+  await api("POST", `/api/community/themes/${one.id}/add`, { body: { install: "rank-install-0003" } });
+  for (const period of ["week", "month", "all"]) {
+    const top = await api("GET", `/api/community/top?period=${period}`);
+    assert.strictEqual(top.status, 200, top.text);
+    assert.strictEqual(top.json.period, period);
+    const ids = top.json.items.map((t) => t.id);
+    assert.ok(ids.indexOf(two.id) < ids.indexOf(one.id), period);
+    const row = top.json.items.find((t) => t.id === two.id);
+    assert.strictEqual(row.period_adds, 2);
+    assert.strictEqual(row.handle, a.record.handle);
+    assert.strictEqual(row.rank, ids.indexOf(two.id) + 1);
+    assert.strictEqual(row.email, undefined);
+  }
+  assert.strictEqual((await api("GET", "/api/community/top?period=nonsense")).json.period, "month");
+
+  const report = (install) => api("POST", `/api/community/themes/${one.id}/report`, { body: { install, reason: " Copied\nfrom someone " } });
+  assert.deepStrictEqual((await report("report-install-01")).json, { reported: true });
+  assert.deepStrictEqual((await report("report-install-01")).json, { reported: true });
+  assert.strictEqual((await report("bad")).status, 400);
+  const rows = await api("GET", `/api/collections/reports/records?filter=(theme="${one.id}")`, { token: admin });
+  assert.strictEqual(rows.json.totalItems, 1);
+  assert.strictEqual(rows.json.items[0].reason, "Copied from someone");
+  assert.strictEqual((await api("GET", "/api/collections/reports/records", { token: a.token })).status, 403);
+});
