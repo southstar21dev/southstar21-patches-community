@@ -1,0 +1,6 @@
+.bin/
+pb_data/
+node_modules/
+.env
+.env.*
+.DS_Store

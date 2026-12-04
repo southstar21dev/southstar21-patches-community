@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{.name}}: a glass bar for Instagram</title>
+<meta name="description" content="A Liquid Glass navigation bar by {{.handle}}. Try it with southstar21 Patches.">
+<meta property="og:title" content="{{.name}}: a glass bar for Instagram">
+<meta property="og:description" content="A Liquid Glass navigation bar by {{.handle}}. Try it with southstar21 Patches.">
+<meta property="og:url" content="{{.url}}">
+<meta name="theme-color" content="#07070A">
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #07070A; color: #fff; overflow-x: hidden; }
+  body { position: relative; font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; min-height: 100vh; }
+  .glow { position: absolute; left: 0; right: 0; top: 0; height: 560px; pointer-events: none;
+    background: radial-gradient(circle at 35% 40%, rgba(107,76,255,.53) 0, transparent 45%),
+                radial-gradient(circle at 70% 55%, rgba(255,106,213,.33) 0, transparent 40%); }
+  main { position: relative; max-width: 420px; margin: 0 auto; padding: 28px 20px 40px; text-align: center; }
+  .brand { display: flex; justify-content: center; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: #C7C7CC; letter-spacing: .4px; }
+  .brand b { display: inline-flex; width: 22px; height: 22px; border-radius: 11px; border: 2px solid #C7C7CC; align-items: center; justify-content: center; font-size: 10px; font-weight: 800; }
+  .phone { width: 252px; height: 500px; margin: 18px auto 0; border-radius: 44px; padding: 6px; background: #1A1A1F;
+    box-shadow: 0 30px 80px rgba(0,0,0,.6), inset 0 0 0 1.5px #3A3A42; }
+  .screen { position: relative; width: 240px; height: 488px; border-radius: 38px; overflow: hidden; background: #000; }
+  .island { position: absolute; top: 9px; left: 50%; width: 70px; height: 20px; margin-left: -35px; border-radius: 10px; background: #000; z-index: 2; }
+  .post { display: flex; align-items: center; gap: 6px; padding: 6px 8px 4px; }
+  .post i { width: 18px; height: 18px; border-radius: 50%; background: rgba(255,255,255,.55); }
+  .post s { height: 6px; width: 46px; border-radius: 3px; background: rgba(255,255,255,.5); }
+  .photo { height: 190px; }
+  .photo.a { background: radial-gradient(circle at 30% 30%, #FFD36B 0, transparent 55%), linear-gradient(160deg, #FF8A5B, #7A3CFF); }
+  .photo.b { background: radial-gradient(circle at 70% 30%, #6BC5FF 0, transparent 55%), linear-gradient(210deg, #30D158, #0A84FF); }
+  .bar { position: absolute; left: {{.bar.left}}px; right: {{.bar.left}}px; bottom: {{.bar.bottom}}px; height: {{.bar.height}}px;
+    border-radius: {{.bar.radius}}px; display: flex; align-items: stretch; padding: 0 {{.bar.inset}}px;
+    background: rgba({{.bar.r}}, {{.bar.g}}, {{.bar.b}}, {{.bar.alpha}});
+    -webkit-backdrop-filter: blur({{.bar.blur}}px) saturate({{.bar.saturate}}%);
+    backdrop-filter: blur({{.bar.blur}}px) saturate({{.bar.saturate}}%);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,{{.bar.rim}}), inset 0 1px 0 rgba(255,255,255,{{.bar.glare}}), 0 8px 24px rgba(0,0,0,{{.bar.shadow}}); }
+  .tab { flex: 1; display: flex; align-items: center; justify-content: center; position: relative; }
+  .tab.on::before { content: ""; position: absolute; inset: {{.bar.pillInset}}px 0; border-radius: {{.bar.radius}}px; background: rgba(255,255,255,{{.bar.pill}}); }
+  .tab svg { position: relative; width: 18px; height: 18px; }
+  h1 { font-size: 30px; font-weight: 800; letter-spacing: -.5px; margin: 18px 0 0; }
+  .by { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; color: #AEAEB2; }
+  .avatar { width: 20px; height: 20px; border-radius: 50%; background: hsl({{.hue}}, 72%, 52%); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; color: #fff; text-transform: uppercase; }
+  .sep { color: #48484A; }
+  .actions { display: flex; justify-content: center; gap: 10px; margin-top: 18px; }
+  .button { height: 50px; border-radius: 25px; border: 0; font: inherit; font-size: 16px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; cursor: pointer; }
+  .open { flex: 1; background: #fff; color: #000; }
+  .copy { padding: 0 18px; background: rgba(255,255,255,.12); color: #fff; font-size: 15px; font-weight: 700; }
+  .copy svg { width: 16px; height: 16px; }
+  .code { margin-top: 10px; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; color: #8E8E93; word-break: break-all; }
+  .note { margin-top: 12px; font-size: 13px; color: #AEAEB2; }
+  .get { margin-top: 18px; border-radius: 18px; background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); padding: 14px; text-align: left; }
+  .get h2 { font-size: 13px; font-weight: 700; color: #C7C7CC; margin: 0; }
+  .steps { display: flex; gap: 8px; margin-top: 10px; }
+  .steps div { flex: 1; font-size: 12px; color: #AEAEB2; line-height: 1.3; }
+  .steps b { display: flex; width: 20px; height: 20px; border-radius: 10px; background: #0A84FF; color: #fff; font-size: 11px; font-weight: 800; align-items: center; justify-content: center; margin-bottom: 5px; }
+  .get a { display: inline-block; margin-top: 12px; font-size: 14px; font-weight: 700; color: #0A84FF; text-decoration: none; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="glow"></div>
+<main>
+  <div class="brand"><b>21</b>SOUTHSTAR21 GLASS</div>
+  <div class="phone"><div class="screen">
+    <div class="island"></div>
+    <div style="height:34px"></div>
+    <div class="post"><i></i><s></s></div>
+    <div class="photo a"></div>
+    <div class="post"><i></i><s></s></div>
+    <div class="photo b"></div>
+    <div class="bar">
+      <div class="tab on"><svg viewBox="0 0 24 24"><path d="M4 11l8-6 8 6v8H4z" stroke="#fff" stroke-width="2" fill="none" stroke-linejoin="round"/></svg></div>
+      <div class="tab"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="5" stroke="#fff" stroke-width="2" fill="none"/><path d="M10 9l5 3-5 3z" fill="#fff"/></svg></div>
+      <div class="tab"><svg viewBox="0 0 24 24"><path d="M4 12l16-7-6 16-3-6z" stroke="#fff" stroke-width="2" fill="none" stroke-linejoin="round"/></svg></div>
+      <div class="tab"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" stroke="#fff" stroke-width="2" fill="none"/><path d="M16 16l4 4" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg></div>
+      <div class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#fff" opacity=".85"/></svg></div>
+    </div>
+  </div></div>
+
+  <h1>{{.name}}</h1>
+  <div class="by">{{if .handle}}<span class="avatar">{{slice .handle 0 1}}</span>{{.handle}}<span class="sep">|</span>{{end}}{{.adds}}</div>
+
+  <div class="actions">
+    <a class="button open" id="open" href="#get">Open in Instagram</a>
+    <button class="button copy" id="copy" type="button"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="3" stroke="#fff" stroke-width="2" fill="none"/><path d="M16 5H7a3 3 0 0 0-3 3v9" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></svg><span>Copy code</span></button>
+  </div>
+  <div class="code">{{.code}}</div>
+  <div class="note" id="elsewhere" hidden>Open this link on your Android phone to try it, or copy the code into the Glass garage.</div>
+
+  <div class="get" id="get">
+    <h2>Don't have it yet?</h2>
+    <div class="steps">
+      <div><b>1</b>Get Morphe Manager</div>
+      <div><b>2</b>Add southstar21 Patches</div>
+      <div><b>3</b>Turn on Community themes</div>
+    </div>
+    <a href="https://github.com/southstar21dev/southstar21-patches">Get the patches</a>
+  </div>
+</main>
+<script>
+  const theme = {{.app}};
+  const open = document.getElementById("open");
+  if (/Android/i.test(navigator.userAgent)) {
+    // Patched Instagram opens the theme; without it, the fallback brings you back here, to
+    // how to get it.
+    open.href = "intent://theme/" + encodeURIComponent(theme.id) + "?code=" + encodeURIComponent(theme.code) +
+      "#Intent;scheme=southstar21;package=com.instagram.android;S.browser_fallback_url=" +
+      encodeURIComponent(theme.page + "#get") + ";end";
+  } else {
+    open.hidden = true;
+    document.getElementById("elsewhere").hidden = false;
+  }
+  const copy = document.getElementById("copy");
+  copy.addEventListener("click", () => {
+    navigator.clipboard.writeText(theme.code).then(() => {
+      copy.querySelector("span").textContent = "Copied";
+      setTimeout(() => { copy.querySelector("span").textContent = "Copy code"; }, 1600);
+    });
+  });
+</script>
+</body>
+</html>
