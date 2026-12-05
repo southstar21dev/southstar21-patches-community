@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Build codes, as the patches write them: SS21-G1- and then, in Crockford base32, which
 // settings differ from the stock look, their values and a CRC-16. The same format as
 // BuildCode.java in the patches; the fields, their order, ranges and base values are fixed

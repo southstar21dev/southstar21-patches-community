@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 /// <reference path="../pb_data/types.d.ts" />
 
 // The community's tables: accounts (users), the themes people share, their ratings, and the

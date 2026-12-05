@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 /// <reference path="../pb_data/types.d.ts" />
 
 // Reports: someone telling me a theme shouldn't be in Community. One per install and theme,

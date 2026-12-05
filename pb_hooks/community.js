@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // What the hooks in community.pb.js do. PocketBase runs every hook on its own, so each one
 // requires this file rather than sharing variables.
 

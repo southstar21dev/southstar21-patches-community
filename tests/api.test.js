@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The server end to end: starts PocketBase on an empty data folder with this repo's hooks and
 // migrations, then uses the API as the app, a stranger and the admin would.
 //

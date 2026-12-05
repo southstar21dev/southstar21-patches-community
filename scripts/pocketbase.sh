@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Fetches the pinned PocketBase for this Mac or Linux machine into .bin/, checked against the
 # release's checksums, for running the server and the tests locally.
 set -euo pipefail

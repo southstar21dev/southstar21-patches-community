@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // The server's build codes against codes the patches made: node --test tests/
 // vectors.tsv holds builds written by BuildCode.java, as JSON values, a tab, then the code.
 const test = require("node:test");

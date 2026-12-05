@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Reviewing themes from outside the dashboard: my issue tracker app asks for the queue of
 // themes waiting for review and sends Approve or Reject, with one key set in the environment.
 //

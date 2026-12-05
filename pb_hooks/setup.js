@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Settings applied on every start, so the environment (Coolify's env vars) is what counts
 // and nothing secret is kept in the repo.
 //
