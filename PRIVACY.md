@@ -1,8 +1,11 @@
 # Privacy: Community themes
 
-Community themes is an optional part of southstar21 Patches. It is off until you turn on the
-Community themes patch, and the app sends nothing to this server until you open Community.
-This page says what the server at patches.southstar21.dev keeps, and why.
+Community themes is an optional part of southstar21 Patches. The app sends nothing to this
+server until you open Community and agree to this policy. The policy is built into the app, so
+you can read it there before agreeing, and reading it sends nothing. This page says what the
+server at patches.southstar21.dev keeps, and why.
+
+Last updated: 6 December 2026.
 
 ## Without an account
 
@@ -36,11 +39,27 @@ without IP addresses. Rate limits use your IP address in memory only, for up to 
 
 On a server I run myself, behind Cloudflare. Backups are encrypted and kept for 14 days.
 
+The server is open source: its code, the rules for who may read and change what, and this
+policy are all in this repository, under the GNU Affero General Public License v3.0. You can
+check exactly what it keeps.
+
+## Stopping
+
+Stop using Community in the app (Community, You, Danger zone, Stop using Community): it signs
+you out on that phone and takes back your agreement, and the app sends nothing more until you
+agree again. Your account, if you have one, stays until you delete it. Themes you added stay
+on your phone.
+
 ## Deleting
 
-Delete your account in the app (Community, You, Delete my account and themes): your account,
-the themes you shared and your ratings are deleted at once. They leave the backups within 14
-days. A theme you added from someone else stays on your phone; it's yours.
+Delete your account in the app (Community, You, Danger zone, Delete my account and themes):
+your account, the themes you shared and your ratings are deleted at once. They leave the
+backups within 14 days. A theme you added from someone else stays on your phone; it's yours.
+
+## Changes
+
+If this policy changes, the app shows what changed and asks you to agree again before it
+sends anything more.
 
 ## Contact
 
