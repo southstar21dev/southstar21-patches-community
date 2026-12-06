@@ -218,7 +218,10 @@ test("a report waits for review, keeps its screenshots, and never shows the inst
 
 test("limits are worded for people", async () => {
   const cases = [
-    [{ title: "Hi" }, "Give the report a title of at least 3 characters."],
+    [{ title: "Hi" }, "Say what goes wrong and where, in at least 3 words, like “Tab bar covers the keyboard”."],
+    [{ title: "Button" }, "Say what goes wrong and where, in at least 3 words, like “Tab bar covers the keyboard”."],
+    [{ title: "Bar - broken !!" }, "Say what goes wrong and where, in at least 3 words, like “Tab bar covers the keyboard”."],
+    [{ title: "Bar is off" }, "Say what goes wrong and where, in at least 3 words, like “Tab bar covers the keyboard”."],
     [{ title: "x".repeat(121) }, "Keep the title to 120 characters."],
     [{ what: "Broken" }, "Say what happened in at least 10 characters."],
     [{ what: "x".repeat(4001) }, "Keep “What happened” to 4,000 characters."],
@@ -313,7 +316,7 @@ test("approved in the dashboard: the issue goes out with labels, body and screen
   assert.match(r.published, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
 
   const issue = github.state.issues.get(r.issue);
-  assert.strictEqual(issue.title, data.title);
+  assert.strictEqual(issue.title, "bug: " + data.title);
   assert.deepStrictEqual(issue.labels, ["bug", "from the app", "Navigation bar", "with Piko", "with HushGram"]);
   assert.deepStrictEqual([...github.state.labels].sort(),
     ["Navigation bar", "bug", "from the app", "with HushGram", "with Piko"], "missing labels made");
@@ -572,10 +575,12 @@ test("the webhook: signed, then comments, closing, releases and reopening reach 
   r = await get();
   assert.strictEqual(r.state, "open");
   assert.strictEqual(r.closed, "");
-  await hook(pb, "issues", { action: "edited", repository, issue: Object.assign({}, issue, { title: "Bar flashes white on Reels" }) });
-  assert.strictEqual((await get()).title, "Bar flashes white on Reels");
+  await hook(pb, "issues", { action: "edited", repository, issue: Object.assign({}, issue, { title: "bug: Bar flashes white on Reels" }) });
+  assert.strictEqual((await get()).title, "Bar flashes white on Reels", "the app never sees bug:");
   await hook(pb, "issues", { action: "closed", repository, issue: Object.assign({}, issue, { state_reason: "not_planned" }) });
   assert.strictEqual((await get()).state, "closed", "not planned isn't fixed");
+  // GitHub has it closed too.
+  github.state.issues.get(n).state = "closed";
   assert.strictEqual((await hook(pb, "ping", { zen: "Keep it logically awesome.", repository })).status, 200);
 });
 
@@ -659,14 +664,65 @@ test("known issues: counted from GitHub, cached for 10 minutes", async () => {
   assert.strictEqual((await call(pb, "GET", "/api/community/bugs/open")).json.items.length, all.json.open);
   assert.deepStrictEqual((await call(pb, "GET", "/api/community/bugs/open?patch=Nothing%20like%20this")).json.items, []);
 
-  // A new issue shows at once, without waiting out the 10 minutes.
-  const data = report({ others: [] });
-  const sent = await sendReport(pb, data);
-  await approve(pb, sent.json.id);
-  const number = (await call(pb, "GET", `/api/community/bugs/${sent.json.id}?install=${data.install}`)).json.issue;
-  const after = await call(pb, "GET", "/api/community/bugs/open");
-  assert.ok(after.json.items.some((i) => i.number === number), "the new issue is listed");
-  assert.strictEqual(after.json.total, all.json.open + 1);
+  // A new issue shows at once, without waiting out the 10 minutes, even while GitHub's own
+  // list hasn't caught up with it yet.
+  github.state.lagNew = true;
+  try {
+    const data = report({ others: [] });
+    const sent = await sendReport(pb, data);
+    await approve(pb, sent.json.id);
+    const number = (await call(pb, "GET", `/api/community/bugs/${sent.json.id}?install=${data.install}`)).json.issue;
+    const after = await call(pb, "GET", "/api/community/bugs/open");
+    assert.ok(after.json.items.some((i) => i.number === number), "the new issue is listed");
+    assert.strictEqual(after.json.total, all.json.open + 1);
+    const counted = await call(pb, "GET", "/api/community/bugs/known?patch=Navigation%20bar");
+    assert.strictEqual(counted.json.open, open + 1);
+
+    // Nothing looked up when it's made (forgotten here by a webhook GitHub sent without an
+    // issue): the look at GitHub that follows misses it, and still lists it.
+    await hook(pb, "issues", { action: "labeled", repository, issue: {} });
+    const asked = github.state.requests.length;
+    const looked = await call(pb, "GET", "/api/community/bugs/open");
+    assert.ok(github.state.requests.length > asked, "looked at GitHub again");
+    assert.ok(looked.json.items.some((i) => i.number === number), "still listed while GitHub lags");
+
+    // Closed: out of the list at once, though GitHub's list would still show it.
+    github.state.hidden.delete(number);
+    const issue = github.state.issues.get(number);
+    await hook(pb, "issues", { action: "closed", repository,
+      issue: Object.assign({}, issue, { state: "closed", labels: issue.labels.map((name) => ({ name })) }) });
+    const closed = await call(pb, "GET", "/api/community/bugs/open");
+    assert.ok(!closed.json.items.some((i) => i.number === number), "closed, so gone");
+    assert.strictEqual(closed.json.total, all.json.open);
+    issue.state = "closed";
+  } finally {
+    github.state.lagNew = false;
+  }
+});
+
+test("titles: bug: on GitHub only, never doubled, and bug in a sentence stays", async () => {
+  const cases = [
+    ["Tab bar covers the keyboard", "Tab bar covers the keyboard"],
+    ["bug: Tab bar covers the keyboard", "Tab bar covers the keyboard"],
+    ["Bug:bug :  Tab bar covers the keyboard", "Tab bar covers the keyboard"],
+    ["Bug when I open the Reels tab", "Bug when I open the Reels tab"],
+    ["Bugs in the tab bar on Reels", "Bugs in the tab bar on Reels"],
+    ["Tab bar bug: icons go missing", "Tab bar bug: icons go missing"],
+  ];
+  for (const [typed, kept] of cases) {
+    const data = report({ title: typed, others: [] });
+    const sent = await sendReport(quick, data);
+    assert.strictEqual(sent.status, 200, sent.text);
+    assert.strictEqual(sent.json.title, kept, typed);
+    assert.strictEqual(github.state.issues.get(sent.json.issue).title, "bug: " + kept, typed);
+    const listed = (await call(quick, "GET", "/api/community/bugs/open")).json.items.find((i) => i.number === sent.json.issue);
+    assert.strictEqual(listed.title, kept, "listed without bug:");
+  }
+  // "bug:" alone isn't a title, and doesn't count as a word.
+  for (const title of ["bug:", "bug: Tab bar off"]) {
+    const res = await sendReport(quick, report({ title }));
+    assert.strictEqual(res.status, 400, title);
+  }
 });
 
 test("BUG_REVIEW=off: a report is an issue at once", async () => {
@@ -676,7 +732,7 @@ test("BUG_REVIEW=off: a report is an issue at once", async () => {
   assert.strictEqual(sent.json.state, "open");
   assert.ok(sent.json.issue > 0);
   const issue = github.state.issues.get(sent.json.issue);
-  assert.strictEqual(issue.title, data.title);
+  assert.strictEqual(issue.title, "bug: " + data.title);
   assert.ok(/<img src="https:\/\/github\.com\/user-attachments\/assets\/upload-\d+" alt="Screenshot 1" width="180">/.test(issue.body));
 });
 

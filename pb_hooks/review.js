@@ -262,7 +262,7 @@ function bugPreview(e) {
   .shots img { width: 180px; border-radius: 12px; display: block; }
   pre { white-space: pre-wrap; word-break: break-word; background: #121217; border-radius: 14px; padding: 16px; font: 13px/1.5 ui-monospace, Menlo, monospace; color: #E5E5EA; }
 </style></head><body><main>
-<h1>${escapeHTML(report.getString("title"))}</h1>
+<h1>${escapeHTML(bugs.ISSUE_PREFIX + report.getString("title"))}</h1>
 <p class="note">${note}</p>
 <div class="labels">${labels}</div>
 ${shots ? `<div class="shots">${shots}</div>` : ""}

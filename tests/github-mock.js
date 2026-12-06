@@ -19,6 +19,9 @@ function start() {
     logins: { "583231": "glassfan", "9001": "leaver" },
     failUploads: false,
     failIssues: false,
+    // GitHub's issue list lagging behind: new issues stay out of it until shown.
+    lagNew: false,
+    hidden: new Set(),
     next: 57,
   };
 
@@ -75,6 +78,7 @@ function start() {
         const issue = Object.assign({ number: state.next++, state: "open", state_reason: null }, json());
         issue.html_url = `https://github.com/${REPO}/issues/${issue.number}`;
         state.issues.set(issue.number, issue);
+        if (state.lagNew) state.hidden.add(issue.number);
         return send(201, issue);
       }
       if (req.method === "PATCH" && (m = path.match(/\/issues\/(\d+)$/))) {
@@ -86,7 +90,7 @@ function start() {
       if (req.method === "GET" && path === base + "/issues") {
         const want = (url.searchParams.get("labels") || "").split(",").filter((l) => l);
         const page = Number(url.searchParams.get("page") || "1");
-        const open = [...state.issues.values()].filter((i) => i.state === "open" &&
+        const open = [...state.issues.values()].filter((i) => i.state === "open" && !state.hidden.has(i.number) &&
           want.every((l) => (i.labels || []).includes(l)));
         // GitHub lists labels as objects.
         return send(200, page > 1 ? [] : open.map((i) => Object.assign({}, i, { labels: (i.labels || []).map((name) => ({ name })) })));

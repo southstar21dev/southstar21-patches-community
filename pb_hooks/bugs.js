@@ -36,6 +36,13 @@ const MAX_REPLIES = 300;
 const UA = "southstar21-patches-community";
 const REMOVED = "Removed by the reporter.";
 const OTHER_SETS = ["Piko", "HushGram"];
+// Issue titles on GitHub start "bug: ", as the issue form's do. The app never shows it: titles
+// lose it on the way back, and a "bug:" typed at the start isn't doubled. "Bug" in the
+// sentence itself ("Bug when I open Reels") stays, only "bug" with a colon goes.
+const ISSUE_PREFIX = "bug: ";
+// A title has to say something: "Button" doesn't. The app asks for the same.
+const TITLE_MIN_WORDS = 3;
+const TITLE_MIN_CHARS = 12;
 
 function env(key) {
   return ($os.getenv(key) || "").trim();
@@ -71,6 +78,11 @@ function text(v) {
 /** One line: no line breaks or runs of spaces. */
 function line(v) {
   return text(v).replace(/\s+/g, " ").trim();
+}
+
+/** A title without the "bug:" GitHub's titles start with, however often it was typed. */
+function plainTitle(v) {
+  return line(v).replace(/^(bug\s*:\s*)+/i, "");
 }
 
 /** Several lines, as written, without the ends' blank space. */
@@ -400,12 +412,12 @@ function publish(app, id) {
     }
 
     const res = github("POST", repoPath() + "/issues", {
-      title: record.getString("title"),
+      title: ISSUE_PREFIX + record.getString("title"),
       body: issueBody(record, shots),
       labels: labels,
     });
     if (!ok(res) || !res.json || !res.json.number) throw failure("Making the issue", res);
-    forgetOpen(app);
+    noteIssue(app, res.json);
 
     record.set("issue", res.json.number);
     record.set("url", String(res.json.html_url || `https://github.com/${repo()}/issues/${res.json.number}`));
@@ -434,7 +446,8 @@ function blankIssue(app, number) {
     const res = github("PATCH", repoPath() + "/issues/" + number,
       { body: REMOVED, state: "closed", state_reason: "not_planned" });
     if (!ok(res)) app.logger().error("A deleted report's issue couldn't be blanked", "issue", number, "status", res.statusCode);
-    forgetOpen(app);
+    if (ok(res) && res.json) noteIssue(app, res.json);
+    else forgetOpen(app);
   } catch (err) {
     app.logger().error("A deleted report's issue couldn't be blanked", "issue", number, "error", String(err));
   }
@@ -500,15 +513,22 @@ function rows(v, width) {
   });
 }
 
+/** The words in a line: runs of letters or digits, so "-" or "!!" don't count. */
+function words(s) {
+  return text(s).split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+}
+
 /** What the app sent, checked, with the limits worded for people. */
 function readDraft(d) {
   if (!d || typeof d !== "object" || Array.isArray(d)) throw bad(MALFORMED);
   const patch = line(d.patch);
   if (!patch) throw bad("Pick the patch the bug is in.");
   if (patch.length > 60) throw bad("That patch name is too long: 60 characters at most.");
-  const title = line(d.title);
-  if (title.length < 3) throw bad("Give the report a title of at least 3 characters.");
+  const title = plainTitle(d.title);
   if (title.length > 120) throw bad("Keep the title to 120 characters.");
+  if (words(title) < TITLE_MIN_WORDS || title.length < TITLE_MIN_CHARS) {
+    throw bad("Say what goes wrong and where, in at least 3 words, like “Tab bar covers the keyboard”.");
+  }
   const what = lines(d.what);
   if (what.length < 10) throw bad("Say what happened in at least 10 characters.");
   if (what.length > 4000) throw bad("Keep “What happened” to 4,000 characters.");
@@ -769,6 +789,93 @@ function forgetOpen(app) {
   app.store().remove("bugs:open:" + repo());
 }
 
+/** An issue as the open list keeps it. */
+function listed(issue, names) {
+  return {
+    number: issue.number,
+    title: plainTitle(issue.title).substring(0, 200),
+    labels: names.filter((n) => n !== "bug" && n !== "from the app"),
+    fromApp: names.indexOf("from the app") >= 0,
+    comments: issue.comments || 0,
+    created: githubTime(issue.created_at),
+    updated: githubTime(issue.updated_at),
+    url: text(issue.html_url),
+  };
+}
+
+function labelNames(issue) {
+  return (issue.labels || []).map((l) => text(typeof l === "string" ? l : l && l.name));
+}
+
+/** How long a change GitHub told us about is laid over the issues GitHub lists. */
+const NOTE_KEEP = 5 * 60 * 1000;
+
+/** The open list with the changes noted laid over it, counted again. Null if it can't be. */
+function withNotes(counts, notes) {
+  if (!counts || !counts.issues || counts.issues.length !== counts.all) return null;
+  let issues = counts.issues;
+  for (const n of Object.keys(notes)) {
+    issues = issues.filter((i) => i.number !== Number(n));
+    if (notes[n].entry) issues.push(notes[n].entry);
+  }
+  if (issues.length > OPEN_LISTED) return null;
+  issues.sort((a, b) => b.number - a.number);
+  const out = { at: counts.at, all: issues.length, labels: {}, issues: issues };
+  for (const i of issues) {
+    for (const name of ["bug"].concat(i.fromApp ? ["from the app"] : [], i.labels)) {
+      out.labels[name] = (out.labels[name] || 0) + 1;
+    }
+  }
+  return out;
+}
+
+function recentNotes(app) {
+  let notes = {};
+  try {
+    notes = JSON.parse(app.store().get("bugs:notes:" + repo()) || "{}") || {};
+  } catch (_) {
+    // None kept.
+  }
+  const now = Date.now();
+  for (const n of Object.keys(notes)) if (!(now - notes[n].at < NOTE_KEEP)) delete notes[n];
+  return notes;
+}
+
+/**
+ * Takes in what GitHub just said about an issue (made here, or from the webhook). GitHub's issue
+ * list can lag a few seconds behind a new issue, and a look in that gap kept the issue out of
+ * the app for 10 minutes, so the change is laid over the list looked up, and over every look
+ * for the next 5 minutes.
+ */
+function noteIssue(app, issue) {
+  if (!issue || !(issue.number > 0)) return forgetOpen(app);
+  const closed = issue.pull_request || text(issue.state) !== "open";
+  // Labels not given: it can't be told whether it's a bug, so GitHub is asked again.
+  if (!closed && !Array.isArray(issue.labels)) return forgetOpen(app);
+  const names = labelNames(issue);
+  const notes = recentNotes(app);
+  // Webhooks can come out of order: an older word on the issue doesn't replace a newer one.
+  const updated = Date.parse(text(issue.updated_at)) || Date.now();
+  const before = notes[issue.number];
+  if (before && before.updated > updated) return;
+  notes[issue.number] = {
+    at: Date.now(),
+    updated: updated,
+    entry: !closed && names.indexOf("bug") >= 0 ? listed(issue, names) : null,
+  };
+  app.store().set("bugs:notes:" + repo(), JSON.stringify(notes));
+  const key = "bugs:open:" + repo();
+  let cached = null;
+  try {
+    cached = JSON.parse(app.store().get(key) || "null");
+  } catch (_) {
+    // Looked up again.
+  }
+  const counts = withNotes(cached, notes);
+  if (counts) app.store().set(key, JSON.stringify(counts));
+  else forgetOpen(app);
+}
+
 function openBugs(app) {
   const key = "bugs:open:" + repo();
   let cached = null;
@@ -788,30 +895,15 @@ function openBugs(app) {
         const issue = res.json[i];
         if (issue.pull_request) continue;
         counts.all++;
-        const labels = issue.labels || [];
-        const names = [];
-        for (let j = 0; j < labels.length; j++) {
-          const name = text(typeof labels[j] === "string" ? labels[j] : labels[j].name);
-          counts.labels[name] = (counts.labels[name] || 0) + 1;
-          names.push(name);
-        }
-        if (counts.issues.length < OPEN_LISTED) {
-          counts.issues.push({
-            number: issue.number,
-            title: line(issue.title).substring(0, 200),
-            labels: names.filter((n) => n !== "bug" && n !== "from the app"),
-            fromApp: names.indexOf("from the app") >= 0,
-            comments: issue.comments || 0,
-            created: githubTime(issue.created_at),
-            updated: githubTime(issue.updated_at),
-            url: text(issue.html_url),
-          });
-        }
+        const names = labelNames(issue);
+        for (const name of names) counts.labels[name] = (counts.labels[name] || 0) + 1;
+        if (counts.issues.length < OPEN_LISTED) counts.issues.push(listed(issue, names));
       }
       if (res.json.length < 100) break;
     }
-    app.store().set(key, JSON.stringify(counts));
-    return counts;
+    const noted = withNotes(counts, recentNotes(app)) || counts;
+    app.store().set(key, JSON.stringify(noted));
+    return noted;
   } catch (err) {
     app.logger().warn("Known issues couldn't be counted", "error", String(err));
     return cached;
@@ -878,7 +970,7 @@ function onIssue(app, p) {
       record.set("closed", "");
       record.set("close_reason", "");
     } else if (p.action === "edited") {
-      const title = line(issue.title).substring(0, 120);
+      const title = plainTitle(issue.title).substring(0, 120);
       if (title.length < 1 || title === record.getString("title")) continue;
       record.set("title", title);
     } else if (p.action === "deleted") {
@@ -964,8 +1056,14 @@ function webhook(e) {
   if (from.toLowerCase() !== repo().toLowerCase()) return e.json(200, { changed: 0 });
   const event = text(e.request.header.get("X-GitHub-Event"));
   let changed = 0;
-  // Any issue opened, closed, relabelled or commented on: the open issues list looks again.
-  if (event === "issues" || event === "issue_comment") forgetOpen(e.app);
+  // Any issue opened, closed, relabelled or commented on: the open issues list takes it in.
+  if (event === "issues" || event === "issue_comment") {
+    if (event === "issues" && (p.action === "deleted" || p.action === "closed")) {
+      noteIssue(e.app, Object.assign({}, p.issue, { state: "closed" }));
+    } else {
+      noteIssue(e.app, p.issue);
+    }
+  }
   if (event === "issues") changed = onIssue(e.app, p);
   else if (event === "issue_comment") changed = onComment(e.app, p);
   else if (event === "release") changed = onRelease(e.app, p);
@@ -1028,6 +1126,7 @@ function blankIssues(app, numbers) {
 }
 
 module.exports = {
+  ISSUE_PREFIX,
   create, list, view, remove, known, openList, webhook, prepareUpdate, afterUpdate, retry, cleanup, issuesOf,
   blankIssues, issueBody, labelsOf, reportJSON, publish, iso, imageType,
 };
