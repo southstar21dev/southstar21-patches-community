@@ -7,6 +7,17 @@
 //   GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET  GitHub sign-in (left out: no GitHub button)
 //   REVIEW_KEY                              reviewing from my tracker app (see review.js; left
 //                                           out: the dashboard only)
+//   GITHUB_TOKEN                            the bot account's token that turns bug reports into
+//                                           issues (see bugs.js; left out: reports wait)
+//   GITHUB_REPO                             where the issues go, southstar21dev/southstar21-patches
+//                                           when left out
+//   GITHUB_WEBHOOK_SECRET                   the secret of the repo's webhook to
+//                                           /api/community/github/webhook (left out: no webhook)
+//   GITHUB_BOT_LOGIN                        the bot account's login: its comments aren't shown
+//                                           as replies in the app (GitHub's own bots never are)
+//   BUG_REVIEW=off                          bug reports go to GitHub without my OK first
+//   BUG_RATE_PER_DAY=3                      bug reports one install can send a day
+//   GITHUB_API_URL, GITHUB_UPLOADS_URL      for the tests only (a stand-in GitHub)
 //   RATE_LIMITS=off                         for the tests only
 
 function env(key) {
@@ -30,6 +41,10 @@ function apply(app) {
   settings.rateLimits.rules = [
     { label: "*:auth", audience: "", duration: 10, maxRequests: 5 },
     { label: "*:create", audience: "", duration: 60, maxRequests: 10 },
+    // Bug reports: 3 a day per install (bugs.js); this is per address, for whoever tries more.
+    { label: "POST /api/community/bugs", audience: "", duration: 3600, maxRequests: 10 },
+    // GitHub sends events in bursts.
+    { label: "POST /api/community/github/webhook", audience: "", duration: 60, maxRequests: 120 },
     { label: "POST /api/community/", audience: "", duration: 60, maxRequests: 30 },
     { label: "/t/", audience: "", duration: 60, maxRequests: 60 },
     { label: "/review/", audience: "", duration: 60, maxRequests: 60 },

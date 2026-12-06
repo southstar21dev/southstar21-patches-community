@@ -336,5 +336,5 @@ function renderTheme(app, theme, review) {
 
 module.exports = {
   prepareUser, prepareTheme, recountRatings, addTheme, creators, themePage, renderTheme, preview, top, report,
-  pickThemeOfTheMonth,
+  pickThemeOfTheMonth, installHash, checkInstall,
 };

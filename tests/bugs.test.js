@@ -1,0 +1,691 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Bug reports end to end: PocketBase with this repo's hooks on an empty data folder, and a
+// stand-in GitHub (github-mock.js) for the issues, labels, uploads and the webhook.
+//
+//   node --test tests/        (PB_BIN=path/to/pocketbase, default .bin/pocketbase)
+const test = require("node:test");
+const assert = require("node:assert");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawn, execFileSync } = require("node:child_process");
+const mock = require("./github-mock.js");
+
+const ROOT = path.join(__dirname, "..");
+const BIN = process.env.PB_BIN || path.join(ROOT, ".bin", "pocketbase");
+const SECRET = "test-webhook-secret";
+const REVIEW_KEY = "test-review-key-0123456789abcdefghij";
+
+let github;
+/** The server that waits for my OK, and one with BUG_REVIEW=off. */
+let pb;
+let quick;
+const dirs = [];
+const servers = [];
+
+async function startServer(extra) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "community-bugs-"));
+  dirs.push(dir);
+  const port = 19000 + Math.floor(Math.random() * 2000);
+  const url = `http://127.0.0.1:${port}`;
+  const env = Object.assign({}, process.env, {
+    APP_URL: url,
+    RATE_LIMITS: "off",
+    REVIEW_KEY: REVIEW_KEY,
+    GITHUB_TOKEN: mock.TOKEN,
+    GITHUB_REPO: mock.REPO,
+    GITHUB_WEBHOOK_SECRET: SECRET,
+    GITHUB_BOT_LOGIN: mock.BOT,
+    GITHUB_API_URL: github.url,
+    GITHUB_UPLOADS_URL: github.url,
+  }, extra);
+  const args = [`--dir=${path.join(dir, "pb_data")}`, `--hooksDir=${path.join(ROOT, "pb_hooks")}`,
+    `--migrationsDir=${path.join(ROOT, "pb_migrations")}`];
+  execFileSync(BIN, ["migrate", "up", ...args], { env, stdio: "ignore" });
+  execFileSync(BIN, ["superuser", "upsert", "admin@example.com", "admin-password-1", ...args], { env, stdio: "ignore" });
+  const server = spawn(BIN, ["serve", `--http=127.0.0.1:${port}`, "--automigrate=false", "--hooksWatch=false", ...args],
+    { env, stdio: "ignore" });
+  servers.push(server);
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(url + "/api/health")).ok) break;
+    } catch (_) {
+      // Not up yet.
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const s = { url };
+  const auth = await call(s, "POST", "/api/collections/_superusers/auth-with-password", {
+    body: { identity: "admin@example.com", password: "admin-password-1" },
+  });
+  s.admin = auth.json.token;
+  return s;
+}
+
+async function call(s, method, route, { token, body, headers, raw } = {}) {
+  const res = await fetch(s.url + route, {
+    method,
+    headers: Object.assign(raw ? {} : { "Content-Type": "application/json" }, token ? { Authorization: token } : {}, headers || {}),
+    body: raw !== undefined ? raw : body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch (_) {
+    // Empty.
+  }
+  return { status: res.status, json, text };
+}
+
+/** A multipart body as the app sends it: "data" as an application/json part without a file name. */
+function multipart(data, shots) {
+  const boundary = "----bugtest" + crypto.randomBytes(8).toString("hex");
+  const parts = [Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="data"\r\n` +
+    `Content-Type: application/json; charset=utf-8\r\n\r\n${JSON.stringify(data)}\r\n`)];
+  (shots || []).forEach((shot, i) => {
+    parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="shot"; filename="${shot.name || `shot${i}.png`}"\r\n` +
+      `Content-Type: ${shot.type || "image/png"}\r\n\r\n`), shot.bytes, Buffer.from("\r\n"));
+  });
+  parts.push(Buffer.from(`--${boundary}--\r\n`));
+  return { body: Buffer.concat(parts), type: `multipart/form-data; boundary=${boundary}` };
+}
+
+function sendReport(s, data, { token, shots } = {}) {
+  const form = multipart(data, shots);
+  return call(s, "POST", "/api/community/bugs", { token, raw: form.body, headers: { "Content-Type": form.type } });
+}
+
+const png = (size) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), crypto.randomBytes(size || 3000)]);
+const jpeg = () => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00]), crypto.randomBytes(2000)]);
+const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
+
+let installs = 0;
+/** A new install id, so each test has its own 3 a day. */
+function install() {
+  installs++;
+  return "bug-install-" + String(installs).padStart(6, "0") + crypto.randomBytes(3).toString("hex");
+}
+
+function report(extra) {
+  return Object.assign({
+    install: install(),
+    patch: "Navigation bar",
+    title: "Bar flickers when I open Reels",
+    what: "The bar flashes white for a moment every time I tap Reels. It should stay glass.",
+    steps: "1. Open the home feed\n2. Tap Reels\n3. The bar flashes white",
+    phone: { app: "Instagram 457.0.0.55.73", patches: "v1.7.0-dev.9", model: "Samsung Galaxy S26 Ultra", android: "Android 16" },
+    settings: [["Style", "Liquid Glass"], ["Frost", "62"], ["Tabs", "Home | Reels"]],
+    patches: ["Liquid Glass", "Conscious gate"],
+    others: [
+      { name: "Piko", sent: true, settings: [["AMOLED theme", "On", false], ["Hide tab bar reels", "On", "clash"]] },
+      { name: "HushGram", sent: false, settings: [] },
+    ],
+    mention: false,
+  }, extra);
+}
+
+/** A signed-in account, as Google or GitHub sign-in would make one; [githubId] links GitHub. */
+async function account(s, email, provider, providerId) {
+  const made = await call(s, "POST", "/api/collections/users/records", {
+    token: s.admin,
+    body: { email, password: "unused-password-1", passwordConfirm: "unused-password-1" },
+  });
+  assert.strictEqual(made.status, 200, made.text);
+  if (provider) {
+    const users = await call(s, "GET", "/api/collections/users", { token: s.admin });
+    const linked = await call(s, "POST", "/api/collections/_externalAuths/records", {
+      token: s.admin,
+      body: { collectionRef: users.json.id, recordRef: made.json.id, provider, providerId },
+    });
+    assert.strictEqual(linked.status, 200, linked.text);
+  }
+  const as = await call(s, "POST", `/api/collections/users/impersonate/${made.json.id}`, { token: s.admin, body: {} });
+  assert.strictEqual(as.status, 200, as.text);
+  return { id: made.json.id, token: as.json.token };
+}
+
+function approve(s, id) {
+  return call(s, "PATCH", `/api/collections/bug_reports/records/${id}`, { token: s.admin, body: { state: "approved" } });
+}
+
+function signed(payload, secret) {
+  const raw = JSON.stringify(payload);
+  return { raw, sig: "sha256=" + crypto.createHmac("sha256", secret || SECRET).update(raw).digest("hex") };
+}
+
+function hook(s, event, payload, { sig, secret } = {}) {
+  const body = signed(payload, secret);
+  return call(s, "POST", "/api/community/github/webhook", {
+    raw: body.raw,
+    headers: { "Content-Type": "application/json", "X-GitHub-Event": event, "X-Hub-Signature-256": sig === undefined ? body.sig : sig },
+  });
+}
+
+const repository = { full_name: mock.REPO };
+
+test.before(async () => {
+  github = await mock.start();
+  pb = await startServer({});
+  quick = await startServer({ BUG_REVIEW: "off" });
+});
+
+test.after(() => {
+  for (const s of servers) s.kill();
+  if (github) github.close();
+  for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+});
+
+test("a report waits for review, keeps its screenshots, and never shows the install", async () => {
+  const data = report();
+  const shots = [{ bytes: png(), type: "image/png", name: "a.png" }, { bytes: jpeg(), type: "image/jpeg", name: "b.jpg" }];
+  const before = github.state.issues.size;
+  const sent = await sendReport(pb, data, { shots });
+  assert.strictEqual(sent.status, 200, sent.text);
+  const r = sent.json;
+  assert.deepStrictEqual(Object.keys(r).sort(),
+    ["closed", "created", "fixedIn", "id", "issue", "patch", "published", "replies", "state", "title", "updated", "url"]);
+  assert.strictEqual(r.state, "checking");
+  assert.strictEqual(r.issue, 0);
+  assert.strictEqual(r.url, "");
+  assert.strictEqual(r.title, data.title);
+  assert.strictEqual(r.patch, "Navigation bar");
+  assert.match(r.created, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.strictEqual(r.published, "");
+  assert.deepStrictEqual(r.replies, []);
+  assert.ok(!sent.text.includes(data.install));
+  assert.strictEqual(github.state.issues.size, before, "nothing on GitHub before my OK");
+
+  const stored = await call(pb, "GET", `/api/collections/bug_reports/records/${r.id}`, { token: pb.admin });
+  assert.match(stored.json.install, /^[0-9a-f]{64}$/);
+  assert.strictEqual(stored.json.shots.length, 2);
+  assert.strictEqual(stored.json.details.phone.model, "Samsung Galaxy S26 Ultra");
+  assert.strictEqual(stored.json.mention_login, "");
+
+  // Not for anyone but the server.
+  assert.strictEqual((await call(pb, "GET", "/api/collections/bug_reports/records")).status, 403);
+  assert.strictEqual((await call(pb, "GET", `/api/collections/bug_reports/records/${r.id}`)).status, 403);
+
+  // A plain JSON body works too (no screenshots), and the data part as a file.
+  const plain = await call(pb, "POST", "/api/community/bugs", { body: report() });
+  assert.strictEqual(plain.status, 200, plain.text);
+  const form = new FormData();
+  form.append("data", new Blob([JSON.stringify(report())], { type: "application/json" }), "data.json");
+  const asFile = await fetch(pb.url + "/api/community/bugs", { method: "POST", body: form });
+  assert.strictEqual(asFile.status, 200, await asFile.text());
+});
+
+test("limits are worded for people", async () => {
+  const cases = [
+    [{ title: "Hi" }, "Give the report a title of at least 3 characters."],
+    [{ title: "x".repeat(121) }, "Keep the title to 120 characters."],
+    [{ what: "Broken" }, "Say what happened in at least 10 characters."],
+    [{ what: "x".repeat(4001) }, "Keep “What happened” to 4,000 characters."],
+    [{ steps: "x".repeat(4001) }, "Keep the steps to 4,000 characters."],
+    [{ patch: "" }, "Pick the patch the bug is in."],
+    [{ patch: "x".repeat(61) }, "That patch name is too long: 60 characters at most."],
+    [{ settings: Array.from({ length: 81 }, () => ["A", "B"]) }, "There are too many settings to send: 80 at most."],
+    [{ settings: [["Style", "x".repeat(121)]] }, "A setting is too long to send: 120 characters at most."],
+    [{ install: "short" }, "Missing or malformed install id."],
+  ];
+  for (const [change, message] of cases) {
+    const res = await sendReport(pb, report(change));
+    assert.strictEqual(res.status, 400, JSON.stringify(change).substring(0, 80));
+    assert.strictEqual(res.json.message, message);
+  }
+  const five = Array.from({ length: 5 }, () => ({ bytes: png(100) }));
+  assert.strictEqual((await sendReport(pb, report(), { shots: five })).json.message, "Add 4 screenshots at most.");
+  const text = await sendReport(pb, report(), { shots: [{ bytes: Buffer.from("just some text, not a picture"), type: "image/png" }] });
+  assert.strictEqual(text.json.message, "Screenshots must be PNG, JPEG or WebP images.");
+  const big = await sendReport(pb, report(), { shots: [{ bytes: png(10 * 1024 * 1024) }] });
+  assert.strictEqual(big.status, 400);
+  assert.strictEqual(big.json.message, "Each screenshot can be 10 MB at most.");
+});
+
+test("four screenshots of nearly 10 MB each fit in one report", async () => {
+  const shots = Array.from({ length: 4 }, () => ({ bytes: png(10 * 1024 * 1024 - 100) }));
+  const sent = await sendReport(pb, report(), { shots });
+  assert.strictEqual(sent.status, 200, sent.text);
+  const stored = await call(pb, "GET", `/api/collections/bug_reports/records/${sent.json.id}`, { token: pb.admin });
+  assert.strictEqual(stored.json.shots.length, 4);
+});
+
+test("3 reports per install a day, deleted ones included", async () => {
+  const id = install();
+  const ids = [];
+  for (let i = 0; i < 3; i++) {
+    const res = await sendReport(pb, report({ install: id, title: `Report number ${i}` }));
+    assert.strictEqual(res.status, 200, res.text);
+    ids.push(res.json.id);
+  }
+  const fourth = await sendReport(pb, report({ install: id }));
+  assert.strictEqual(fourth.status, 429);
+  assert.strictEqual(fourth.json.message, "You've sent 3 reports today. Try again tomorrow.");
+  assert.strictEqual((await call(pb, "DELETE", `/api/community/bugs/${ids[0]}?install=${id}`)).status, 204);
+  assert.strictEqual((await sendReport(pb, report({ install: id }))).status, 429);
+  assert.strictEqual((await sendReport(pb, report())).status, 200, "another install has its own");
+});
+
+test("your reports: by install or account, nobody else's", async () => {
+  const mine = install();
+  const theirs = install();
+  const user = await account(pb, "lists@example.com");
+  const a = (await sendReport(pb, report({ install: mine, title: "First of mine" }))).json;
+  const b = (await sendReport(pb, report({ install: mine, title: "Second of mine" }))).json;
+  const c = (await sendReport(pb, report({ install: theirs, title: "From my other phone" }), { token: user.token })).json;
+  const other = (await sendReport(pb, report({ install: theirs, title: "Not signed in" }))).json;
+
+  const list = await call(pb, "GET", `/api/community/bugs?install=${mine}`);
+  assert.strictEqual(list.status, 200, list.text);
+  assert.deepStrictEqual(list.json.items.map((r) => r.id), [b.id, a.id], "newest first");
+  const signedIn = await call(pb, "GET", `/api/community/bugs?install=${mine}`, { token: user.token });
+  assert.deepStrictEqual(signedIn.json.items.map((r) => r.id).sort(), [a.id, b.id, c.id].sort());
+  assert.ok(!signedIn.text.includes(user.id), "never the account");
+  assert.strictEqual((await call(pb, "GET", "/api/community/bugs")).status, 400);
+  assert.strictEqual((await call(pb, "GET", "/api/community/bugs", { token: user.token })).json.items.length, 1);
+
+  assert.strictEqual((await call(pb, "GET", `/api/community/bugs/${a.id}?install=${mine}`)).json.title, "First of mine");
+  assert.strictEqual((await call(pb, "GET", `/api/community/bugs/${a.id}?install=${theirs}`)).status, 404);
+  assert.strictEqual((await call(pb, "GET", `/api/community/bugs/${other.id}?install=${mine}`, { token: user.token })).status, 404);
+  assert.strictEqual((await call(pb, "GET", `/api/community/bugs/${c.id}?install=${mine}`, { token: user.token })).status, 200);
+  assert.strictEqual((await call(pb, "DELETE", `/api/community/bugs/${a.id}?install=${theirs}`)).status, 404);
+  assert.strictEqual((await call(pb, "DELETE", `/api/community/bugs/${a.id}?install=${mine}`)).status, 204);
+  assert.strictEqual((await call(pb, "GET", `/api/community/bugs/${a.id}?install=${mine}`)).status, 404);
+  assert.strictEqual((await call(pb, "GET", `/api/collections/bug_reports/records/${a.id}`, { token: pb.admin })).status, 404);
+});
+
+test("approved in the dashboard: the issue goes out with labels, body and screenshots", async () => {
+  const user = await account(pb, "octo@example.com", "github", "583231");
+  const shots = [{ bytes: png(), name: "a.png" }, { bytes: jpeg(), type: "image/jpeg", name: "b.jpg" }];
+  const data = report({ mention: true });
+  const sent = await sendReport(pb, data, { token: user.token, shots });
+  assert.strictEqual(sent.status, 200, sent.text);
+  const uploadsBefore = github.state.uploads.length;
+  github.state.labels = new Set(["bug"]);
+
+  const ok = await approve(pb, sent.json.id);
+  assert.strictEqual(ok.status, 200, ok.text);
+  const r = (await call(pb, "GET", `/api/community/bugs/${sent.json.id}?install=${data.install}`)).json;
+  assert.strictEqual(r.state, "open");
+  assert.ok(r.issue > 0);
+  assert.strictEqual(r.url, `https://github.com/${mock.REPO}/issues/${r.issue}`);
+  assert.match(r.published, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+
+  const issue = github.state.issues.get(r.issue);
+  assert.strictEqual(issue.title, data.title);
+  assert.deepStrictEqual(issue.labels, ["bug", "from the app", "Navigation bar", "with Piko", "with HushGram"]);
+  assert.deepStrictEqual([...github.state.labels].sort(),
+    ["Navigation bar", "bug", "from the app", "with HushGram", "with Piko"], "missing labels made");
+
+  const uploads = github.state.uploads.slice(uploadsBefore);
+  assert.deepStrictEqual(uploads.map((u) => [u.name, u.contentType, u.repositoryId, u.sent]), [
+    ["screenshot-1.png", "image/png", String(mock.REPO_ID), "application/octet-stream"],
+    ["screenshot-2.jpg", "image/jpeg", String(mock.REPO_ID), "application/octet-stream"],
+  ]);
+  assert.deepStrictEqual(uploads.map((u) => u.sha), shots.map((s) => sha(s.bytes)), "the bytes as sent");
+  assert.deepStrictEqual(uploads.map((u) => u.length), shots.map((s) => s.bytes.length));
+
+  assert.strictEqual(issue.body, [
+    "### What happened",
+    "",
+    "The bar flashes white for a moment every time I tap Reels. It should stay glass.",
+    "",
+    "### Steps",
+    "",
+    "1. Open the home feed",
+    "2. Tap Reels",
+    "3. The bar flashes white",
+    "",
+    "### Screenshots",
+    "",
+    "<table><tr>",
+    `<td><a href="https://github.com/user-attachments/assets/upload-${uploadsBefore + 1}"><img src="https://github.com/user-attachments/assets/upload-${uploadsBefore + 1}" alt="Screenshot 1" width="180"></a></td>`,
+    `<td><a href="https://github.com/user-attachments/assets/upload-${uploadsBefore + 2}"><img src="https://github.com/user-attachments/assets/upload-${uploadsBefore + 2}" alt="Screenshot 2" width="180"></a></td>`,
+    "</tr></table>",
+    "",
+    "### Phone",
+    "",
+    "Instagram 457.0.0.55.73",
+    "Patches v1.7.0-dev.9",
+    "Samsung Galaxy S26 Ultra, Android 16",
+    "",
+    "<details>",
+    "<summary><b>Navigation bar settings</b></summary>",
+    "",
+    "| Setting | Value |",
+    "| --- | --- |",
+    "| Style | Liquid Glass |",
+    "| Frost | 62 |",
+    "| Tabs | Home \\| Reels |",
+    "",
+    "</details>",
+    "",
+    "### Other patches",
+    "",
+    "Liquid Glass, Conscious gate",
+    "",
+    "<details>",
+    "<summary><b>Other patch sets</b>: Piko, 2 changed settings, 1 known clash; HushGram, settings not sent</summary>",
+    "",
+    "**Piko**",
+    "",
+    "| Setting | Value |",
+    "| --- | --- |",
+    "| AMOLED theme | On |",
+    "| Hide tab bar reels | On (known clash) |",
+    "",
+    "HushGram is installed too (settings not sent).",
+    "",
+    "</details>",
+    "",
+    "---",
+    "",
+    "Reported in the app by @glassfan",
+    "",
+  ].join("\n"));
+
+  const stored = await call(pb, "GET", `/api/collections/bug_reports/records/${r.id}`, { token: pb.admin });
+  assert.deepStrictEqual(stored.json.shots, [], "the server's copies are gone");
+  assert.strictEqual(stored.json.mention_login, "glassfan");
+});
+
+test("what's switched off stays out of the issue; Google can't be mentioned", async () => {
+  const user = await account(pb, "google@example.com", "google", "1122334455");
+  const data = report({ mention: true, steps: "", phone: null, settings: null, patches: null,
+    others: [{ name: "Piko", sent: false }, { name: "HushGram", sent: false }] });
+  const sent = await sendReport(pb, data, { token: user.token });
+  await approve(pb, sent.json.id);
+  const r = (await call(pb, "GET", `/api/community/bugs/${sent.json.id}?install=${data.install}`)).json;
+  const issue = github.state.issues.get(r.issue);
+  assert.strictEqual(issue.body, [
+    "### What happened",
+    "",
+    data.what,
+    "",
+    "### Other patch sets",
+    "",
+    "Piko and HushGram are installed (settings not sent)",
+    "",
+    "---",
+    "",
+    "Reported in the app",
+    "",
+  ].join("\n"));
+  assert.deepStrictEqual(issue.labels, ["bug", "from the app", "Navigation bar", "with Piko", "with HushGram"]);
+});
+
+test("screenshots that won't upload: the issue still goes out, saying so", async () => {
+  github.state.failUploads = true;
+  try {
+    const data = report({ others: [] });
+    const sent = await sendReport(pb, data, { shots: [{ bytes: png() }] });
+    await approve(pb, sent.json.id);
+    const r = (await call(pb, "GET", `/api/community/bugs/${sent.json.id}?install=${data.install}`)).json;
+    assert.strictEqual(r.state, "open");
+    const body = github.state.issues.get(r.issue).body;
+    assert.ok(body.includes("### Screenshots\n\nScreenshots couldn't be attached.\n"), body);
+    assert.deepStrictEqual(github.state.issues.get(r.issue).labels, ["bug", "from the app", "Navigation bar"]);
+  } finally {
+    github.state.failUploads = false;
+  }
+});
+
+test("GitHub down when approved: the error is kept, and the cron sends it later", async () => {
+  github.state.failIssues = true;
+  const data = report();
+  const sent = (await sendReport(pb, data)).json;
+  try {
+    const ok = await approve(pb, sent.id);
+    assert.strictEqual(ok.status, 200, ok.text);
+    const stored = await call(pb, "GET", `/api/collections/bug_reports/records/${sent.id}`, { token: pb.admin });
+    assert.strictEqual(stored.json.state, "approved");
+    assert.strictEqual(stored.json.issue, 0);
+    assert.match(stored.json.error, /Making the issue failed with 503/);
+    assert.strictEqual((await call(pb, "GET", `/api/community/bugs/${sent.id}?install=${data.install}`)).json.state, "checking");
+  } finally {
+    github.state.failIssues = false;
+  }
+  assert.strictEqual((await call(pb, "POST", "/api/crons/bug-publish", { token: pb.admin })).status, 204);
+  let r;
+  for (let i = 0; i < 50; i++) {
+    r = (await call(pb, "GET", `/api/community/bugs/${sent.id}?install=${data.install}`)).json;
+    if (r.state === "open") break;
+    await new Promise((res) => setTimeout(res, 50));
+  }
+  assert.strictEqual(r.state, "open");
+  assert.ok(r.issue > 0);
+});
+
+test("review from the tracker app: queue, approve, reject, undo", async () => {
+  const key = { "X-Review-Key": REVIEW_KEY };
+  assert.strictEqual((await call(pb, "GET", "/api/community/review/bugs/queue")).status, 401);
+  const yes = (await sendReport(pb, report({ title: "Please approve me" }), { shots: [{ bytes: png() }] })).json;
+  const no = (await sendReport(pb, report({ title: "Please reject me" }), { shots: [{ bytes: png() }] })).json;
+  const q = await call(pb, "GET", "/api/community/review/bugs/queue", { headers: key });
+  assert.strictEqual(q.status, 200, q.text);
+  assert.strictEqual(q.json.title, "Bug reports");
+  const item = q.json.items.find((i) => i.id === yes.id);
+  assert.strictEqual(item.subtitle, "Navigation bar, 1 screenshot");
+  assert.strictEqual(item.kind, "bug");
+  assert.strictEqual(item.detail, "The bar flashes white for a moment every time I tap Reels. It should stay glass.");
+  assert.ok(item.body.startsWith("### What happened\n"));
+  assert.ok(item.body.includes("### Screenshots\n\n1 screenshot\n"));
+  assert.deepStrictEqual(item.labels, ["bug", "from the app", "Navigation bar", "with Piko", "with HushGram"]);
+  assert.strictEqual(item.decide, `${pb.url}/api/community/review/bugs/${yes.id}`);
+
+  // The same item in the one queue the tracker reads, next to the themes.
+  const all = await call(pb, "GET", "/api/community/review/queue", { headers: key });
+  assert.strictEqual(all.json.title, "Community");
+  assert.deepStrictEqual(all.json.items.find((i) => i.id === yes.id), item);
+
+  // Its screenshots and its preview, only with the signature.
+  assert.strictEqual(item.shots.length, 1);
+  const shot = await fetch(item.shots[0]);
+  assert.strictEqual(shot.status, 200);
+  assert.strictEqual(shot.headers.get("content-type"), "image/png");
+  assert.strictEqual((await fetch(item.shots[0].replace(/sig=\w+/, "sig=0000"))).status, 404);
+  assert.strictEqual((await fetch(item.shots[0].replace("/shot/1", "/shot/2"))).status, 404);
+  const page = await fetch(item.preview);
+  assert.strictEqual(page.status, 200);
+  const html = await page.text();
+  assert.ok(html.includes("Please approve me") && html.includes(item.shots[0].replace(pb.url, "")), html);
+  assert.strictEqual((await fetch(item.preview.replace(/sig=\w+/, "sig=0000"))).status, 404);
+
+  const send = (id, decision) => call(pb, "POST", `/api/community/review/bugs/${id}`, { body: { decision }, headers: key });
+  const approved = await send(yes.id, "approve");
+  assert.strictEqual(approved.status, 200, approved.text);
+  assert.strictEqual(approved.json.decision, "approved");
+  assert.match(approved.json.message, /^“Please approve me” is on GitHub now as #\d+\.$/);
+  // On GitHub now: the preview is the issue, and the server's copies of the screenshots are gone.
+  const moved = await fetch(item.preview, { redirect: "manual" });
+  assert.strictEqual(moved.status, 302);
+  assert.match(moved.headers.get("location"), /^https:\/\/github\.com\/.+\/issues\/\d+$/);
+  assert.strictEqual((await fetch(item.shots[0])).status, 404);
+  assert.strictEqual((await send(yes.id, "undo")).json.message, "It's on GitHub already.");
+
+  const rejected = await send(no.id, "reject");
+  assert.strictEqual(rejected.json.message, "“Please reject me” was turned down. It stays private.");
+  const stored = await call(pb, "GET", `/api/collections/bug_reports/records/${no.id}`, { token: pb.admin });
+  assert.deepStrictEqual(stored.json.shots, [], "a turned down report drops its screenshots");
+  assert.notStrictEqual(stored.json.closed, "");
+  assert.strictEqual((await send(no.id, "undo")).json.decision, "pending");
+  assert.strictEqual((await call(pb, "GET", `/api/collections/bug_reports/records/${no.id}`, { token: pb.admin })).json.closed, "");
+
+  // The one queue keeps its shape: themes and reports both, each saying which it is.
+  const themes = await call(pb, "GET", "/api/community/review/queue", { headers: key });
+  assert.deepStrictEqual(Object.keys(themes.json).sort(), ["items", "recent", "title"]);
+  assert.ok(themes.json.items.some((i) => i.kind === "bug" && i.id === no.id), "undone, it waits again");
+  assert.ok(themes.json.recent.some((i) => i.kind === "bug" && i.id === yes.id));
+});
+
+test("the webhook: signed, then comments, closing, releases and reopening reach the report", async () => {
+  const data = report();
+  const sent = await sendReport(pb, data);
+  await approve(pb, sent.json.id);
+  const get = async () => (await call(pb, "GET", `/api/community/bugs/${sent.json.id}?install=${data.install}`)).json;
+  const n = (await get()).issue;
+  const issue = { number: n, title: data.title, state: "open" };
+
+  const comment = (action, id, login, body, association) => ({
+    action, repository, issue,
+    comment: { id, body, user: { login }, author_association: association || "NONE", created_at: "2026-12-06T14:20:00Z" },
+  });
+  assert.strictEqual((await hook(pb, "issue_comment", comment("created", 1, "southstar21dev", "x"), { sig: "" })).status, 401);
+  assert.strictEqual((await hook(pb, "issue_comment", comment("created", 1, "southstar21dev", "x"), { secret: "wrong" })).status, 401);
+  assert.strictEqual((await hook(pb, "issue_comment", comment("created", 1, "southstar21dev", "x"), { sig: "sha256=00" })).status, 401);
+  assert.deepStrictEqual((await get()).replies, []);
+
+  const thanks = await hook(pb, "issue_comment", comment("created", 11, "southstar21dev", "Thanks, I can see it too.", "OWNER"));
+  assert.strictEqual(thanks.status, 200, thanks.text);
+  await hook(pb, "issue_comment", comment("created", 12, mock.BOT, "A comment from the bot"));
+  await hook(pb, "issue_comment", Object.assign(comment("created", 14, "some-app[bot]", "An app's comment"),
+    { comment: { id: 14, body: "An app's comment", user: { login: "some-app[bot]", type: "Bot" }, author_association: "NONE", created_at: "2026-12-06T14:30:00Z" } }));
+  await hook(pb, "issue_comment", Object.assign(comment("created", 13, "someone", "Same here", "NONE"),
+    { comment: { id: 13, body: "Same here", user: { login: "someone" }, author_association: "NONE", created_at: "2026-12-06T15:00:00Z" } }));
+  let r = await get();
+  assert.deepStrictEqual(r.replies, [
+    { author: "southstar21dev", owner: true, body: "Thanks, I can see it too.", created: "2026-12-06T14:20:00Z" },
+    { author: "someone", owner: false, body: "Same here", created: "2026-12-06T15:00:00Z" },
+  ]);
+  await hook(pb, "issue_comment", comment("edited", 11, "southstar21dev", "Thanks, fixed soon.", "OWNER"));
+  await hook(pb, "issue_comment", comment("deleted", 13, "someone", "Same here"));
+  r = await get();
+  assert.deepStrictEqual(r.replies.map((x) => x.body), ["Thanks, fixed soon."]);
+
+  // Another repo's events are left alone.
+  await hook(pb, "issues", { action: "closed", repository: { full_name: "someone/else" }, issue });
+  assert.strictEqual((await get()).state, "open");
+
+  await hook(pb, "issues", { action: "closed", repository, issue: Object.assign({}, issue, { state_reason: "completed" }) });
+  r = await get();
+  assert.strictEqual(r.state, "closed");
+  assert.match(r.closed, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  const release = await hook(pb, "release", { action: "published", repository,
+    release: { tag_name: "v1.7.1", body: `### Bug fixes\n\n* Navigation bar: no white flash (#${n}) ([abc123](https://x))` } });
+  assert.strictEqual(release.status, 200, release.text);
+  r = await get();
+  assert.strictEqual(r.fixedIn, "v1.7.1");
+  assert.strictEqual(r.state, "fixed");
+
+  await hook(pb, "issues", { action: "reopened", repository, issue });
+  r = await get();
+  assert.strictEqual(r.state, "open");
+  assert.strictEqual(r.closed, "");
+  await hook(pb, "issues", { action: "edited", repository, issue: Object.assign({}, issue, { title: "Bar flashes white on Reels" }) });
+  assert.strictEqual((await get()).title, "Bar flashes white on Reels");
+  await hook(pb, "issues", { action: "closed", repository, issue: Object.assign({}, issue, { state_reason: "not_planned" }) });
+  assert.strictEqual((await get()).state, "closed", "not planned isn't fixed");
+  assert.strictEqual((await hook(pb, "ping", { zen: "Keep it logically awesome.", repository })).status, 200);
+});
+
+test("deleting a report blanks and closes its issue", async () => {
+  const data = report();
+  const sent = await sendReport(pb, data);
+  await approve(pb, sent.json.id);
+  const n = (await call(pb, "GET", `/api/community/bugs/${sent.json.id}?install=${data.install}`)).json.issue;
+  assert.strictEqual((await call(pb, "DELETE", `/api/community/bugs/${sent.json.id}?install=${data.install}`)).status, 204);
+  const issue = github.state.issues.get(n);
+  assert.strictEqual(issue.body, "Removed by the reporter.");
+  assert.strictEqual(issue.state, "closed");
+  assert.strictEqual(issue.state_reason, "not_planned");
+});
+
+test("deleting an account takes its reports and blanks their issues", async () => {
+  const user = await account(pb, "leaving-bugs@example.com", "github", "9001");
+  const data = report({ mention: true });
+  const published = (await sendReport(pb, data, { token: user.token })).json;
+  await approve(pb, published.id);
+  const waiting = (await sendReport(pb, report(), { token: user.token })).json;
+  const n = (await call(pb, "GET", `/api/community/bugs/${published.id}?install=${data.install}`)).json.issue;
+  assert.ok(n > 0);
+  assert.strictEqual((await call(pb, "DELETE", `/api/collections/users/records/${user.id}`, { token: user.token })).status, 204);
+  for (const id of [published.id, waiting.id]) {
+    assert.strictEqual((await call(pb, "GET", `/api/collections/bug_reports/records/${id}`, { token: pb.admin })).status, 404);
+  }
+  assert.strictEqual(github.state.issues.get(n).body, "Removed by the reporter.");
+  assert.strictEqual(github.state.issues.get(n).state, "closed");
+});
+
+test("reports leave the server 30 days after their issue closes", async () => {
+  const old = (await sendReport(pb, report())).json;
+  const recent = (await sendReport(pb, report())).json;
+  const waiting = (await sendReport(pb, report())).json;
+  const day = 24 * 3600 * 1000;
+  const at = (ms) => new Date(Date.now() - ms).toISOString().replace("T", " ");
+  await call(pb, "PATCH", `/api/collections/bug_reports/records/${old.id}`, { token: pb.admin, body: { state: "rejected" } });
+  await call(pb, "PATCH", `/api/collections/bug_reports/records/${old.id}`, { token: pb.admin, body: { closed: at(31 * day) } });
+  await call(pb, "PATCH", `/api/collections/bug_reports/records/${recent.id}`, { token: pb.admin, body: { state: "rejected" } });
+  await call(pb, "PATCH", `/api/collections/bug_reports/records/${recent.id}`, { token: pb.admin, body: { closed: at(29 * day) } });
+  const run = await call(pb, "POST", "/api/crons/bug-cleanup", { token: pb.admin });
+  assert.strictEqual(run.status, 204, run.text);
+  const exists = async (id) => (await call(pb, "GET", `/api/collections/bug_reports/records/${id}`, { token: pb.admin })).status === 200;
+  // The cron runs in the background.
+  for (let i = 0; i < 50 && await exists(old.id); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.strictEqual(await exists(old.id), false);
+  assert.strictEqual(await exists(recent.id), true);
+  assert.strictEqual(await exists(waiting.id), true);
+});
+
+test("known issues: counted from GitHub, cached for 10 minutes", async () => {
+  const first = await call(pb, "GET", "/api/community/bugs/known?patch=Navigation%20bar");
+  assert.strictEqual(first.status, 200, first.text);
+  const open = [...github.state.issues.values()].filter((i) => i.state === "open" &&
+    i.labels.includes("bug") && i.labels.includes("Navigation bar")).length;
+  assert.ok(open > 0);
+  assert.strictEqual(first.json.open, open);
+  assert.strictEqual(first.json.url, `https://github.com/${mock.REPO}/issues?q=` +
+    encodeURIComponent('is:issue is:open label:bug label:"Navigation bar"'));
+  const asked = github.state.requests.length;
+  const again = await call(pb, "GET", "/api/community/bugs/known?patch=Navigation%20bar");
+  assert.strictEqual(again.json.open, open);
+  assert.strictEqual(github.state.requests.length, asked, "from the cache");
+  const all = await call(pb, "GET", "/api/community/bugs/known");
+  assert.strictEqual(all.json.open, [...github.state.issues.values()].filter((i) => i.state === "open" &&
+    i.labels.includes("bug")).length);
+  assert.strictEqual(github.state.requests.length, asked, "one look serves every patch");
+  assert.strictEqual((await call(pb, "GET", "/api/community/bugs/known?patch=Nothing%20like%20this")).json.open, 0);
+  assert.strictEqual(all.json.url, `https://github.com/${mock.REPO}/issues?q=` + encodeURIComponent("is:issue is:open label:bug"));
+
+  // The list itself, from the same look.
+  const list = await call(pb, "GET", "/api/community/bugs/open?patch=Navigation%20bar");
+  assert.strictEqual(list.status, 200, list.text);
+  assert.strictEqual(github.state.requests.length, asked, "the list comes from the same look");
+  assert.strictEqual(list.json.total, open);
+  assert.strictEqual(list.json.items.length, open);
+  const item = list.json.items[0];
+  assert.deepStrictEqual(Object.keys(item).sort(), ["comments", "created", "fromApp", "labels", "number", "title", "updated", "url"]);
+  assert.ok(item.labels.includes("Navigation bar") && !item.labels.includes("bug") && item.fromApp);
+  assert.strictEqual((await call(pb, "GET", "/api/community/bugs/open")).json.items.length, all.json.open);
+  assert.deepStrictEqual((await call(pb, "GET", "/api/community/bugs/open?patch=Nothing%20like%20this")).json.items, []);
+
+  // A new issue shows at once, without waiting out the 10 minutes.
+  const data = report({ others: [] });
+  const sent = await sendReport(pb, data);
+  await approve(pb, sent.json.id);
+  const number = (await call(pb, "GET", `/api/community/bugs/${sent.json.id}?install=${data.install}`)).json.issue;
+  const after = await call(pb, "GET", "/api/community/bugs/open");
+  assert.ok(after.json.items.some((i) => i.number === number), "the new issue is listed");
+  assert.strictEqual(after.json.total, all.json.open + 1);
+});
+
+test("BUG_REVIEW=off: a report is an issue at once", async () => {
+  const data = report({ others: [] });
+  const sent = await sendReport(quick, data, { shots: [{ bytes: png() }] });
+  assert.strictEqual(sent.status, 200, sent.text);
+  assert.strictEqual(sent.json.state, "open");
+  assert.ok(sent.json.issue > 0);
+  const issue = github.state.issues.get(sent.json.issue);
+  assert.strictEqual(issue.title, data.title);
+  assert.ok(/<img src="https:\/\/github\.com\/user-attachments\/assets\/upload-\d+" alt="Screenshot 1" width="180">/.test(issue.body));
+});
+
+test("an @name in a report doesn't notify anyone on GitHub", async () => {
+  const data = report({ steps: "", phone: null, settings: null, patches: null, others: [],
+    what: "Same as @octocat said, mail me at me@example.com. <details>" });
+  const sent = await sendReport(pb, data);
+  await approve(pb, sent.json.id);
+  const r = (await call(pb, "GET", `/api/community/bugs/${sent.json.id}?install=${data.install}`)).json;
+  const body = github.state.issues.get(r.issue).body;
+  assert.ok(body.includes("Same as `@octocat` said, mail me at me@example.com. &lt;details>"), body);
+});

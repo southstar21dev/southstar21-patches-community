@@ -102,7 +102,8 @@ test("settings come from the environment", async () => {
   assert.strictEqual(settings.json.logs.maxDays, 3);
   assert.strictEqual(settings.json.logs.logIP, false);
   assert.deepStrictEqual(settings.json.rateLimits.rules.map((r) => r.label),
-    ["*:auth", "*:create", "POST /api/community/", "/t/", "/review/", "/api/"]);
+    ["*:auth", "*:create", "POST /api/community/bugs", "POST /api/community/github/webhook", "POST /api/community/", "/t/",
+      "/review/", "/api/"]);
   assert.strictEqual(settings.json.meta.appURL, URL);
   assert.strictEqual(settings.json.backups.cron, "");
 });
@@ -314,7 +315,7 @@ test("review: the queue and decisions need the key; the preview link is signed",
   const no = (await shareTheme(a, "Say no", encode({ edge_colors: 42 }))).json;
   const q = await api("GET", "/api/community/review/queue", { headers: key });
   assert.strictEqual(q.status, 200, q.text);
-  assert.strictEqual(q.json.title, "Community themes");
+  assert.strictEqual(q.json.title, "Community");
   assert.ok(q.json.items.every((i) => i.id !== undefined && i.title && i.decide && i.preview));
   const item = q.json.items.find((i) => i.id === yes.id);
   assert.strictEqual(item.title, "Say yes");

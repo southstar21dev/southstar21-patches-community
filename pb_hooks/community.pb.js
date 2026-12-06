@@ -34,6 +34,25 @@ onRecordAfterDeleteSuccess((e) => {
   e.next();
 }, "ratings");
 
+// Deleting an account takes its bug reports with it (cascade), and blanks their issues.
+onRecordDeleteRequest((e) => {
+  const bugs = require(`${__hooks}/bugs.js`);
+  const issues = bugs.issuesOf(e.app, e.record.id);
+  e.next();
+  bugs.blankIssues(e.app, issues);
+}, "users");
+
+// A bug report approved (or turned down) in the dashboard: see bugs.js.
+onRecordUpdate((e) => {
+  require(`${__hooks}/bugs.js`).prepareUpdate(e.record);
+  e.next();
+}, "bug_reports");
+
+onRecordAfterUpdateSuccess((e) => {
+  e.next();
+  require(`${__hooks}/bugs.js`).afterUpdate($app, e.record);
+}, "bug_reports");
+
 routerAdd("POST", "/api/community/themes/{id}/add", (e) => require(`${__hooks}/community.js`).addTheme(e));
 
 routerAdd("GET", "/api/community/top", (e) => require(`${__hooks}/community.js`).top(e));
@@ -46,6 +65,25 @@ routerAdd("GET", "/api/community/creators", (e) => require(`${__hooks}/community
 
 routerAdd("GET", "/t/{id}", (e) => require(`${__hooks}/community.js`).themePage(e));
 
+// Bug reports from the app, sent on to GitHub: see bugs.js. Up to 4 screenshots of 10 MB each.
+
+routerAdd("POST", "/api/community/bugs", (e) => require(`${__hooks}/bugs.js`).create(e), $apis.bodyLimit(45 << 20));
+
+routerAdd("GET", "/api/community/bugs", (e) => require(`${__hooks}/bugs.js`).list(e));
+
+routerAdd("GET", "/api/community/bugs/known", (e) => require(`${__hooks}/bugs.js`).known(e));
+routerAdd("GET", "/api/community/bugs/open", (e) => require(`${__hooks}/bugs.js`).openList(e));
+
+routerAdd("GET", "/api/community/bugs/{id}", (e) => require(`${__hooks}/bugs.js`).view(e));
+
+routerAdd("DELETE", "/api/community/bugs/{id}", (e) => require(`${__hooks}/bugs.js`).remove(e));
+
+routerAdd("POST", "/api/community/github/webhook", (e) => require(`${__hooks}/bugs.js`).webhook(e));
+
+cronAdd("bug-publish", "*/5 * * * *", () => require(`${__hooks}/bugs.js`).retry($app));
+
+cronAdd("bug-cleanup", "40 3 * * *", () => require(`${__hooks}/bugs.js`).cleanup($app));
+
 // Reviewing from my issue tracker app: see review.js.
 
 routerAdd("GET", "/api/community/review/queue", (e) => require(`${__hooks}/review.js`).queue(e));
@@ -53,3 +91,11 @@ routerAdd("GET", "/api/community/review/queue", (e) => require(`${__hooks}/revie
 routerAdd("POST", "/api/community/review/{id}", (e) => require(`${__hooks}/review.js`).decide(e));
 
 routerAdd("GET", "/review/{id}", (e) => require(`${__hooks}/review.js`).previewPage(e));
+
+routerAdd("GET", "/api/community/review/bugs/queue", (e) => require(`${__hooks}/review.js`).bugQueue(e));
+
+routerAdd("POST", "/api/community/review/bugs/{id}", (e) => require(`${__hooks}/review.js`).bugDecide(e));
+
+routerAdd("GET", "/review/bug/{id}", (e) => require(`${__hooks}/review.js`).bugPreview(e));
+
+routerAdd("GET", "/review/bug/{id}/shot/{n}", (e) => require(`${__hooks}/review.js`).bugShot(e));

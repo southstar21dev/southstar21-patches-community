@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// A stand-in for GitHub's API and its upload host, for tests/bugs.test.js: just enough of
+// issues, labels, users and the user-attachments upload, all kept in memory, with every request
+// written down so the tests can check what the server sent.
+const http = require("node:http");
+const crypto = require("node:crypto");
+
+const BOT = "southstar21-patches-bot";
+const TOKEN = "test-github-token";
+const REPO = "southstar21dev/southstar21-patches";
+const REPO_ID = 4242;
+
+function start() {
+  const state = {
+    labels: new Set(["bug"]),
+    issues: new Map(),
+    uploads: [],
+    requests: [],
+    logins: { "583231": "glassfan", "9001": "leaver" },
+    failUploads: false,
+    failIssues: false,
+    next: 57,
+  };
+
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks);
+      const url = new URL(req.url, "http://localhost");
+      const path = decodeURIComponent(url.pathname);
+      state.requests.push({ method: req.method, path, query: url.search, headers: req.headers, length: body.length });
+      const send = (status, json) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(json === undefined ? "" : JSON.stringify(json));
+      };
+      const auth = req.headers.authorization || "";
+      if (auth !== "Bearer " + TOKEN && auth !== "token " + TOKEN && auth !== "") {
+        return send(401, { message: "Bad credentials" });
+      }
+      const json = () => JSON.parse(body.toString("utf8") || "{}");
+      const base = "/repos/" + REPO;
+      let m;
+
+      if (req.method === "POST" && path === "/user-attachments/assets") {
+        // As gh sends it: the bytes as they are, with the name, type and repo in the query.
+        if (auth !== "token " + TOKEN) return send(404, { message: "Not Found" });
+        if (state.failUploads) return send(422, { message: "Upload refused" });
+        state.uploads.push({
+          name: url.searchParams.get("name"),
+          contentType: url.searchParams.get("content_type"),
+          repositoryId: url.searchParams.get("repository_id"),
+          sent: req.headers["content-type"],
+          length: Number(req.headers["content-length"]),
+          sha: crypto.createHash("sha256").update(body).digest("hex"),
+        });
+        return send(201, { url: `https://github.com/user-attachments/assets/upload-${state.uploads.length}` });
+      }
+      if (req.method === "GET" && path === "/user") return send(200, { login: BOT });
+      if (req.method === "GET" && (m = path.match(/^\/user\/(\d+)$/))) {
+        return state.logins[m[1]] ? send(200, { login: state.logins[m[1]], id: Number(m[1]) }) : send(404, { message: "Not Found" });
+      }
+      if (req.method === "GET" && path === base) return send(200, { id: REPO_ID, full_name: REPO });
+      if (req.method === "GET" && (m = path.match(/^\/repos\/[^/]+\/[^/]+\/labels\/(.+)$/)) && path.startsWith(base)) {
+        return state.labels.has(m[1]) ? send(200, { name: m[1] }) : send(404, { message: "Not Found" });
+      }
+      if (req.method === "POST" && path === base + "/labels") {
+        const { name } = json();
+        if (state.labels.has(name)) return send(422, { message: "Validation Failed" });
+        state.labels.add(name);
+        return send(201, { name });
+      }
+      if (req.method === "POST" && path === base + "/issues") {
+        if (state.failIssues) return send(503, { message: "Service unavailable" });
+        const issue = Object.assign({ number: state.next++, state: "open", state_reason: null }, json());
+        issue.html_url = `https://github.com/${REPO}/issues/${issue.number}`;
+        state.issues.set(issue.number, issue);
+        return send(201, issue);
+      }
+      if (req.method === "PATCH" && (m = path.match(/\/issues\/(\d+)$/))) {
+        const issue = state.issues.get(Number(m[1]));
+        if (!issue) return send(404, { message: "Not Found" });
+        Object.assign(issue, json());
+        return send(200, issue);
+      }
+      if (req.method === "GET" && path === base + "/issues") {
+        const want = (url.searchParams.get("labels") || "").split(",").filter((l) => l);
+        const page = Number(url.searchParams.get("page") || "1");
+        const open = [...state.issues.values()].filter((i) => i.state === "open" &&
+          want.every((l) => (i.labels || []).includes(l)));
+        // GitHub lists labels as objects.
+        return send(200, page > 1 ? [] : open.map((i) => Object.assign({}, i, { labels: (i.labels || []).map((name) => ({ name })) })));
+      }
+      return send(404, { message: "Not Found" });
+    });
+  });
+
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const url = `http://127.0.0.1:${server.address().port}`;
+      resolve({ url, state, close: () => server.close() });
+    });
+  });
+}
+
+module.exports = { start, BOT, TOKEN, REPO, REPO_ID };

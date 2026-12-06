@@ -5,9 +5,17 @@
 //   REVIEW_KEY   at least 32 characters, sent as the X-Review-Key header (not Authorization,
 //                which PocketBase reads as its own sign-in). Left out: off.
 //
-// GET  /api/community/review/queue   the themes waiting, oldest first, and the last decided
-// POST /api/community/review/{id}    {"decision": "approve", "reject" or "undo", "note": "why"}
+// GET  /api/community/review/queue   the themes and bug reports waiting, oldest first, and the
+//                                    last decided; each item says its "kind": "theme" or "bug"
+// POST /api/community/review/{id}    a theme: {"decision": "approve", "reject" or "undo", "note"}
 // GET  /review/{id}?sig=…            a theme's page while it waits (the queue gives the link)
+//
+// Bug reports from the app (see bugs.js), in the same queue and on their own:
+//
+// GET  /api/community/review/bugs/queue  only the reports
+// POST /api/community/review/bugs/{id}   {"decision": "approve", "reject" or "undo"}
+// GET  /review/bug/{id}?sig=…            the issue it would make, screenshots included
+// GET  /review/bug/{id}/shot/{n}?sig=…   one of its screenshots, while the server has them
 
 /** Fewer characters than this and the key is treated as not set. */
 const MIN_KEY = 32;
@@ -29,6 +37,11 @@ function requireKey(e) {
 /** The preview link's signature: only the key's holder can make one, and nothing is stored. */
 function signature(id) {
   return $security.hs256("review:" + id, reviewKey()).substring(0, 32);
+}
+
+/** A bug report's links' signature: never the same as a theme's with the same id. */
+function bugSignature(id) {
+  return $security.hs256("review-bug:" + id, reviewKey()).substring(0, 32);
 }
 
 function siteURL(app) {
@@ -55,6 +68,7 @@ function item(app, base, theme) {
   }
   return {
     id: theme.id,
+    kind: "theme",
     title: theme.getString("name"),
     subtitle: handle ? "by " + handle : "",
     detail: code,
@@ -65,9 +79,18 @@ function item(app, base, theme) {
   };
 }
 
+/** A decided theme as Undo shows it. */
+function decidedTheme(app, base, t) {
+  return Object.assign(item(app, base, t), {
+    decision: t.getString("status"),
+    note: t.getString("note"),
+    decided: iso(t.getDateTime("updated")),
+  });
+}
+
 /**
- * GET /api/community/review/queue: the themes waiting, oldest first, and the 30 decided last
- * (here or in the dashboard), newest first, for Undo.
+ * GET /api/community/review/queue: the themes and bug reports waiting, oldest first, and the 30
+ * decided last (here or in the dashboard), newest first, for Undo.
  */
 function queue(e) {
   requireKey(e);
@@ -75,15 +98,12 @@ function queue(e) {
   const waiting = e.app.findRecordsByFilter("themes", 'status = "pending"', "created", 100, 0);
   const decided = e.app.findRecordsByFilter("themes", 'status != "pending"', "-updated", 30, 0);
   e.app.expandRecords(waiting.concat(decided), ["creator"], null);
-  return e.json(200, {
-    title: "Community themes",
-    items: waiting.map((t) => item(e.app, base, t)),
-    recent: decided.map((t) => Object.assign(item(e.app, base, t), {
-      decision: t.getString("status"),
-      note: t.getString("note"),
-      decided: iso(t.getDateTime("updated")),
-    })),
-  });
+  const bugs = bugLists(e.app, base);
+  const items = waiting.map((t) => item(e.app, base, t)).concat(bugs.items);
+  items.sort((x, y) => (x.created < y.created ? -1 : x.created > y.created ? 1 : 0));
+  const recent = decided.map((t) => decidedTheme(e.app, base, t)).concat(bugs.recent);
+  recent.sort((x, y) => (x.decided > y.decided ? -1 : x.decided < y.decided ? 1 : 0));
+  return e.json(200, { title: "Community", items: items, recent: recent.slice(0, 30) });
 }
 
 /**
@@ -142,4 +162,185 @@ function previewPage(e) {
   return e.html(200, require(`${__hooks}/community.js`).renderTheme(e.app, theme, true));
 }
 
-module.exports = { queue, decide, previewPage };
+/**
+ * A bug report as the tracker shows it: its title, patch and labels, what happened, the issue
+ * it would make, and its screenshots behind signed links while the server has them.
+ */
+function bugItem(app, base, report) {
+  const bugs = require(`${__hooks}/bugs.js`);
+  const count = report.getStringSlice("shots").length;
+  const sig = bugSignature(report.id);
+  const shots = [];
+  for (let n = 1; n <= count; n++) shots.push(`${base}/review/bug/${report.id}/shot/${n}?sig=${sig}`);
+  const what = report.getString("what").replace(/\s+/g, " ").trim();
+  return {
+    id: report.id,
+    kind: "bug",
+    title: report.getString("title"),
+    subtitle: report.getString("patch") + (count ? (count === 1 ? ", 1 screenshot" : `, ${count} screenshots`) : ""),
+    detail: what.length > 280 ? what.substring(0, 279).trim() + "\u2026" : what,
+    body: bugs.issueBody(report, count ? (count === 1 ? "1 screenshot" : `${count} screenshots`) : ""),
+    labels: bugs.labelsOf(report),
+    shots: shots,
+    created: iso(report.getDateTime("created")),
+    preview: `${base}/review/bug/${report.id}?sig=${sig}`,
+    decide: `${base}/api/community/review/bugs/${report.id}`,
+  };
+}
+
+/** The reports waiting, oldest first, and the 30 decided last, newest first. */
+function bugLists(app, base) {
+  const waiting = app.findRecordsByFilter("bug_reports", 'state = "checking"', "created", 100, 0);
+  const decided = app.findRecordsByFilter("bug_reports", 'state != "checking"', "-updated", 30, 0);
+  return {
+    items: waiting.map((r) => bugItem(app, base, r)),
+    recent: decided.map((r) => Object.assign(bugItem(app, base, r), {
+      decision: r.getString("state") === "rejected" ? "rejected" : "approved",
+      note: "",
+      issue: r.getInt("issue"),
+      url: r.getString("url"),
+      error: r.getString("error"),
+      decided: iso(r.getDateTime("updated")),
+    })),
+  };
+}
+
+/** GET /api/community/review/bugs/queue: only the bug reports. */
+function bugQueue(e) {
+  requireKey(e);
+  const lists = bugLists(e.app, siteURL(e.app));
+  return e.json(200, { title: "Bug reports", items: lists.items, recent: lists.recent });
+}
+
+/** The report a signed bug link is for, or null when the link isn't right. */
+function signedReport(e) {
+  const id = e.request.pathValue("id");
+  const sig = e.request.url.query().get("sig");
+  if (!reviewKey() || !sig || !$security.equal(sig, bugSignature(id))) return null;
+  try {
+    return e.app.findRecordById("bug_reports", id);
+  } catch (_) {
+    return null;
+  }
+}
+
+function escapeHTML(v) {
+  return String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/**
+ * GET /review/bug/{id}?sig=…: the issue the report would make, as it reads before going public,
+ * its screenshots shown. Once it's on GitHub, the issue itself.
+ */
+function bugPreview(e) {
+  const report = signedReport(e);
+  if (!report) return e.html(404, $template.loadFiles(`${__hooks}/views/missing.html`).render({}));
+  const url = report.getString("url");
+  if (url) return e.redirect(302, url);
+  const bugs = require(`${__hooks}/bugs.js`);
+  const count = report.getStringSlice("shots").length;
+  const sig = bugSignature(report.id);
+  let shots = "";
+  for (let n = 1; n <= count; n++) {
+    const src = `/review/bug/${report.id}/shot/${n}?sig=${sig}`;
+    shots += `<a href="${src}"><img src="${src}" alt="Screenshot ${n}"></a>`;
+  }
+  const labels = bugs.labelsOf(report).map((l) => `<span>${escapeHTML(l)}</span>`).join("");
+  const state = report.getString("state");
+  const note = state === "rejected" ? "Turned down: it stays private." : "Waiting for review: nothing of it is public yet.";
+  const html = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHTML(report.getString("title"))}</title><meta name="robots" content="noindex"><link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; background: #07070A; color: #fff; }
+  body { font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  .note { color: #AEAEB2; margin: 0 0 14px; }
+  .labels span { display: inline-block; font-size: 13px; padding: 2px 10px; margin: 0 6px 6px 0; border-radius: 99px; background: #1C1C22; color: #D1D1D6; }
+  .shots { display: flex; gap: 10px; overflow-x: auto; margin: 16px 0; }
+  .shots img { width: 180px; border-radius: 12px; display: block; }
+  pre { white-space: pre-wrap; word-break: break-word; background: #121217; border-radius: 14px; padding: 16px; font: 13px/1.5 ui-monospace, Menlo, monospace; color: #E5E5EA; }
+</style></head><body><main>
+<h1>${escapeHTML(report.getString("title"))}</h1>
+<p class="note">${note}</p>
+<div class="labels">${labels}</div>
+${shots ? `<div class="shots">${shots}</div>` : ""}
+<pre>${escapeHTML(bugs.issueBody(report, count ? (count === 1 ? "1 screenshot" : `${count} screenshots`) : ""))}</pre>
+</main></body></html>`;
+  return e.html(200, html);
+}
+
+/** GET /review/bug/{id}/shot/{n}?sig=…: one screenshot, while it's waiting for review. */
+function bugShot(e) {
+  const report = signedReport(e);
+  const names = report ? report.getStringSlice("shots") : [];
+  const n = parseInt(e.request.pathValue("n"), 10);
+  if (!report || !(n >= 1 && n <= names.length)) throw new NotFoundError("Not found.");
+  const fsys = e.app.newFilesystem();
+  let bytes;
+  try {
+    const reader = fsys.getReader(report.baseFilesPath() + "/" + names[n - 1]);
+    try {
+      bytes = toBytes(reader, 11 << 20);
+    } finally {
+      reader.close();
+    }
+  } finally {
+    fsys.close();
+  }
+  const type = require(`${__hooks}/bugs.js`).imageType(bytes) || "application/octet-stream";
+  e.response.header().set("Cache-Control", "private, max-age=300");
+  e.response.header().set("X-Content-Type-Options", "nosniff");
+  return e.blob(200, type, bytes);
+}
+
+/**
+ * POST /api/community/review/bugs/{id}: {"decision": "approve", "reject" or "undo"}. Approving
+ * sends it to GitHub (bugs.js); undo puts a turned down one, or one not on GitHub yet, back.
+ */
+function bugDecide(e) {
+  requireKey(e);
+  let report = null;
+  try {
+    report = e.app.findRecordById("bug_reports", e.request.pathValue("id"));
+  } catch (_) {
+    throw new NotFoundError("This report is gone: its sender deleted it.");
+  }
+  const body = e.requestInfo().body || {};
+  const decision = String(body.decision || "");
+  if (decision !== "approve" && decision !== "reject" && decision !== "undo") {
+    throw new BadRequestError('Send "approve", "reject" or "undo".');
+  }
+  const state = report.getString("state");
+  const title = report.getString("title");
+  if (decision === "undo") {
+    if (state === "checking") return e.json(409, { status: 409, message: "It's waiting for review already.", data: {} });
+    if (report.getInt("issue") > 0) return e.json(409, { status: 409, message: "It's on GitHub already.", data: {} });
+    report.set("state", "checking");
+    e.app.save(report);
+    return e.json(200, { decision: "pending", message: `“${title}” is waiting for review again.` });
+  }
+  if (state !== "checking") {
+    return e.json(409, { status: 409, message: `It was ${state === "rejected" ? "rejected" : "approved"} already.`, data: {} });
+  }
+  if (decision === "reject") {
+    report.set("state", "rejected");
+    e.app.save(report);
+    return e.json(200, { decision: "rejected", message: `“${title}” was turned down. It stays private.` });
+  }
+  report.set("state", "approved");
+  // Saving it sends it to GitHub (the hook in community.pb.js).
+  e.app.save(report);
+  const after = e.app.findRecordById("bug_reports", report.id);
+  const issue = after.getInt("issue");
+  let message = `“${title}” is on GitHub now as #${issue}.`;
+  if (!issue) {
+    message = after.getString("error")
+      ? `“${title}” is approved, but GitHub didn't take it yet (${after.getString("error")}). It's tried again every 5 minutes.`
+      : `“${title}” is approved. It goes to GitHub once the server has a GitHub token.`;
+  }
+  return e.json(200, { decision: "approved", message: message, issue: issue, url: after.getString("url") });
+}
+
+module.exports = { queue, decide, previewPage, bugQueue, bugDecide, bugPreview, bugShot };

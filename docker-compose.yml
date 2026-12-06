@@ -10,6 +10,14 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      # Bug reports from the app (pb_hooks/bugs.js): the bot account's token, the repo, the
+      # webhook's secret, and BUG_REVIEW=off to skip my OK before a report goes to GitHub.
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_REPO: ${GITHUB_REPO:-southstar21dev/southstar21-patches}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+      GITHUB_BOT_LOGIN: ${GITHUB_BOT_LOGIN:-}
+      BUG_REVIEW: ${BUG_REVIEW:-on}
+      BUG_RATE_PER_DAY: ${BUG_RATE_PER_DAY:-3}
     volumes:
       - pb_data:/pb/pb_data
     healthcheck:

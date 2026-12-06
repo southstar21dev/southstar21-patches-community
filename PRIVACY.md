@@ -1,11 +1,17 @@
-# Privacy: Community themes
+# Privacy: Community themes and bug reports
 
-Community themes is an optional part of southstar21 Patches. The app sends nothing to this
-server until you open Community and agree to this policy. The policy is built into the app, so
-you can read it there before agreeing, and reading it sends nothing. This page says what the
-server at patches.southstar21.dev keeps, and why.
+Community themes and bug reports are optional parts of southstar21 Patches, with one policy and
+one agreement for both. The app sends nothing to this server until you agree to this policy.
+Agreeing turns on both; Stop using Community, in your Profile tab, takes the agreement back and
+turns off both. The policy is built into the app, so you can read it there before agreeing, and
+reading it sends nothing. This page says what the server at patches.southstar21.dev keeps, and
+why.
 
-Last updated: 6 December 2026.
+You can always leave: turn off bug reports and Community whenever you like, in your Profile tab.
+Nothing more is sent after that. Have an account? Delete it there too, with everything you
+shared.
+
+Last updated: 7 December 2026, version 2.
 
 ## Without an account
 
@@ -30,6 +36,25 @@ You need an account to share themes and to rate them. You sign in with Google or
 Your name and profile picture from Google or GitHub are not copied. Your Instagram account is
 never linked, read or sent.
 
+## Bug reports
+
+- **No account needed:** anyone who agrees to this policy can send one.
+- **What a report sends:** what you write, the phone details and settings you leave on,
+  screenshots if you add them, the settings you changed in other patch sets like Piko or
+  HushGram if you say yes, and the random id made for this install, so this phone can list your
+  reports. The server keeps only a one-way hash of that id.
+- **Screenshots:** up to 4, 10 MB each. They're public on the issue, on GitHub. Screen
+  recordings can only be added on GitHub itself, with your own GitHub account.
+- **What becomes public:** the issue on GitHub, with everything the Review screen shows you
+  before you send. Never the install id.
+- **Your GitHub name:** only when you're signed in with GitHub and turn on Mention me. Then it's
+  on the issue, and GitHub notifies you of replies.
+- **How long the server keeps it:** until 30 days after the issue is closed, then it's deleted.
+  Issues on GitHub stay, like any other.
+- **Deleting a report:** delete it in the app: it leaves the server at once, and its text on
+  GitHub is replaced with "Removed by the reporter".
+- **Limits:** a few reports a day per install, to keep spam out.
+
 ## Logs
 
 The server keeps a log of requests (time, path, status) for 3 days, to spot errors and abuse,
@@ -45,21 +70,28 @@ check exactly what it keeps.
 
 ## Stopping
 
-Stop using Community in the app (Community, You, Danger zone, Stop using Community): it signs
-you out on that phone and takes back your agreement, and the app sends nothing more until you
-agree again. Your account, if you have one, stays until you delete it. Themes you added stay
-on your phone.
+Stop using Community in the app (Community, your Profile tab, Danger zone, Stop using
+Community): it signs you out on that phone, takes back your agreement and turns off Community
+and bug reports, and the app sends nothing more until you agree again. Your account, if you have
+one, stays until you delete it. Themes you added stay on your phone.
 
 ## Deleting
 
-Delete your account in the app (Community, You, Danger zone, Delete my account and themes):
-your account, the themes you shared and your ratings are deleted at once. They leave the
-backups within 14 days. A theme you added from someone else stays on your phone; it's yours.
+Delete your account in the app (Community, your Profile tab, Danger zone): your account, the
+themes you shared, your ratings and your bug reports are deleted at once, and the text of those
+reports' issues on GitHub is replaced with "Removed by the reporter". They leave the backups
+within 14 days. A theme you added from someone else stays on your phone; it's yours.
 
 ## Changes
 
 If this policy changes, the app shows what changed and asks you to agree again before it
 sends anything more.
+
+What changed in version 2 (7 December 2026):
+
+- **Bug reports:** what a report sends, what becomes public on GitHub, and how long the server
+  keeps it.
+- **Your GitHub name:** kept only if you sign in with GitHub and turn on Mention me.
 
 ## Contact
 
