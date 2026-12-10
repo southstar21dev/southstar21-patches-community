@@ -2,16 +2,16 @@
 
 Community themes and bug reports are optional parts of southstar21 Patches, with one policy and
 one agreement for both. The app sends nothing to this server until you agree to this policy.
-Agreeing turns on both; Stop using Community, in your Profile tab, takes the agreement back and
-turns off both. The policy is built into the app, so you can read it there before agreeing, and
+Agreeing turns on both; Stop using Community, in Community's Profile, takes the agreement back
+and turns off both. The policy is built into the app, so you can read it there before agreeing, and
 reading it sends nothing. This page says what the server at patches.southstar21.dev keeps, and
 why.
 
-You can always leave: turn off bug reports and Community whenever you like, in your Profile tab.
-Nothing more is sent after that. Have an account? Delete it there too, with everything you
-shared.
+You can always leave: turn off bug reports and Community whenever you like, in Community's
+Profile. Nothing more is sent after that. Have an account? Delete it there too, with everything
+you shared. Without an account, delete your bug reports one by one in Report a bug.
 
-Last updated: 7 December 2026, version 2.
+Last updated: 10 December 2026, version 3.
 
 ## Without an account
 
@@ -20,6 +20,8 @@ You can browse, try and add themes without signing in.
 - **Adding a theme:** the app sends a random id made for your install, never anything from
   your phone or your Instagram account. The server keeps only a one-way hash of it, next to
   the theme, so each install counts once.
+- **Reporting a theme:** the app sends the reason you pick and the random id made for your
+  install. The server keeps only a one-way hash of the id, so each install reports a theme once.
 - **Opening a shared link:** the theme's open count goes up by one. Nothing about you is kept.
 
 ## With an account
@@ -28,7 +30,7 @@ You need an account to share themes and to rate them. You sign in with Google or
 
 | What is kept | Why |
 | --- | --- |
-| Your Google or GitHub account id and email address | To recognise you when you sign in again. Never shown to anyone, never used to contact you unless you write to me first |
+| Your Google or GitHub account id and email address | To recognize you when you sign in again. Never shown to anyone, never used to contact you unless you write to me first |
 | Your handle and avatar (one of the app's built-in ones) | Shown next to the themes you share |
 | The themes you share: name, build code, when, and their review state | To show them in Community |
 | Your ratings | To count each account once per theme |
@@ -39,10 +41,12 @@ never linked, read or sent.
 ## Bug reports
 
 - **No account needed:** anyone who agrees to this policy can send one.
-- **What a report sends:** what you write, the phone details and settings you leave on,
-  screenshots if you add them, the settings you changed in other patch sets like Piko or
-  HushGram if you say yes, and the random id made for this install, so this phone can list your
-  reports. The server keeps only a one-way hash of that id.
+- **What a report sends:** what you write, the phone details and settings you leave on, the
+  list of your other southstar21 patches that are on if you leave it on, screenshots if you add
+  them, whether Piko or HushGram is installed (always, so the issue says so), the settings you
+  changed in them if you say yes, and the random id made for this install, so this phone can
+  list your reports. The server keeps only a one-way hash of that id. Sent while signed in, a
+  report is also tied to your account, so it's listed and deleted with it.
 - **Screenshots:** up to 4, 10 MB each. They're public on the issue, on GitHub. Screen
   recordings can only be added on GitHub itself, with your own GitHub account.
 - **What becomes public:** the issue on GitHub, with everything the Review screen shows you
@@ -52,7 +56,8 @@ never linked, read or sent.
 - **How long the server keeps it:** until 30 days after the issue is closed, then it's deleted.
   Issues on GitHub stay, like any other.
 - **Deleting a report:** delete it in the app: it leaves the server at once, and its text on
-  GitHub is replaced with "Removed by the reporter".
+  GitHub is replaced with "Removed by the reporter". Screenshots already on GitHub may stay
+  there, at their links.
 - **Limits:** a few reports a day per install, to keep spam out.
 
 ## Logs
@@ -70,22 +75,31 @@ check exactly what it keeps.
 
 ## Stopping
 
-Stop using Community in the app (Community, your Profile tab, Danger zone, Stop using
-Community): it signs you out on that phone, takes back your agreement and turns off Community
+Stop using Community in the app (Community's Profile, Danger zone, or Report a bug's Privacy
+card): it signs you out on that phone, takes back your agreement and turns off Community
 and bug reports, and the app sends nothing more until you agree again. Your account, if you have
 one, stays until you delete it. Themes you added stay on your phone.
 
 ## Deleting
 
-Delete your account in the app (Community, your Profile tab, Danger zone): your account, the
-themes you shared, your ratings and your bug reports are deleted at once, and the text of those
-reports' issues on GitHub is replaced with "Removed by the reporter". They leave the backups
-within 14 days. A theme you added from someone else stays on your phone; it's yours.
+Delete your account in the app (Community's Profile, Danger zone): your account, the themes you
+shared, your ratings and your bug reports are deleted at once, and the text of those reports'
+issues on GitHub is replaced with "Removed by the reporter" and they are closed. Screenshots
+already on GitHub may stay there. They leave the backups within 14 days. A theme you added from someone else stays on your phone; it's yours.
 
 ## Changes
 
 If this policy changes, the app shows what changed and asks you to agree again before it
 sends anything more.
+
+What changed in version 3 (10 December 2026):
+
+- **Reporting a theme:** it sends the reason and this install's random id, kept as a one-way
+  hash.
+- **What a report sends:** also your other patches that are on, whether Piko or HushGram is
+  installed, and your account if you're signed in.
+- **Screenshots:** they may stay on GitHub after a report is deleted.
+- **Where to stop or delete:** in Community's Profile, and Stop using in Report a bug too.
 
 What changed in version 2 (7 December 2026):
 
