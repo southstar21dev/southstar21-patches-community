@@ -298,6 +298,24 @@ test("your reports: by install or account, nobody else's", async () => {
   assert.strictEqual((await call(pb, "GET", `/api/collections/bug_reports/records/${a.id}`, { token: pb.admin })).status, 404);
 });
 
+test("the install's id in a header, so it stays out of the URL", async () => {
+  const mine = install();
+  const theirs = install();
+  const header = (id) => ({ headers: { "X-Install": id } });
+  const a = (await sendReport(pb, report({ install: mine, title: "Asked for by header" }))).json;
+
+  const list = await call(pb, "GET", "/api/community/bugs", header(mine));
+  assert.strictEqual(list.status, 200, list.text);
+  assert.deepStrictEqual(list.json.items.map((r) => r.id), [a.id]);
+  assert.strictEqual(list.json.installHeader, true, "tells the app it can stop sending the query");
+  assert.strictEqual((await call(pb, "GET", `/api/community/bugs/${a.id}`, header(mine))).json.title, "Asked for by header");
+  assert.strictEqual((await call(pb, "GET", `/api/community/bugs/${a.id}`, header(theirs))).status, 404);
+  assert.strictEqual((await call(pb, "GET", "/api/community/bugs", header("short"))).status, 400);
+  assert.strictEqual((await call(pb, "DELETE", `/api/community/bugs/${a.id}`, header(theirs))).status, 404);
+  assert.strictEqual((await call(pb, "DELETE", `/api/community/bugs/${a.id}`, header(mine))).status, 204);
+  assert.strictEqual((await call(pb, "GET", `/api/community/bugs/${a.id}`, header(mine))).status, 404);
+});
+
 test("approved in the dashboard: the issue goes out with labels, body and screenshots", async () => {
   const user = await account(pb, "octo@example.com", "github", "583231");
   const shots = [{ bytes: png(), name: "a.png" }, { bytes: jpeg(), type: "image/jpeg", name: "b.jpg" }];

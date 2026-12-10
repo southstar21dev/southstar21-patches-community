@@ -12,9 +12,12 @@
 //
 // POST   /api/community/bugs                  a report: multipart, a "data" JSON part and up
 //                                             to 4 "shot" images
-// GET    /api/community/bugs?install=X        your reports, newest first
-// GET    /api/community/bugs/{id}?install=X   one of them
-// DELETE /api/community/bugs/{id}?install=X   delete it; its issue is blanked and closed
+// GET    /api/community/bugs                  your reports, newest first
+// GET    /api/community/bugs/{id}             one of them
+// DELETE /api/community/bugs/{id}             delete it; its issue is blanked and closed
+//
+// The last three take the install's id in the X-Install header, so it stays out of the request
+// logs (they keep the URL). Apps from before ask with ?install=X, which still works.
 // GET    /api/community/bugs/known?patch=P    the open issues for a patch, counted
 // GET    /api/community/bugs/open?patch=P     the open issues themselves, newest first
 // POST   /api/community/github/webhook        GitHub saying what changed
@@ -721,10 +724,15 @@ function create(e) {
   return e.json(200, reportJSON(e.app.findRecordById("bug_reports", record.id)));
 }
 
+/** The install's id: the X-Install header, or the ?install= query older apps send. */
+function installOf(e) {
+  return text(e.request.header.get("X-Install") || e.request.url.query().get("install"));
+}
+
 /** Who's asking: the install's hash and the signed-in account, at least one of them. */
 function asker(e) {
   const community = require(`${__hooks}/community.js`);
-  const install = text(e.request.url.query().get("install"));
+  const install = installOf(e);
   const user = userOf(e);
   let hash = "";
   if (install || !user) {
@@ -749,7 +757,7 @@ function ownReport(e) {
   return record;
 }
 
-/** GET /api/community/bugs?install=X */
+/** GET /api/community/bugs (X-Install) */
 function list(e) {
   const who = asker(e);
   const filters = [];
@@ -763,15 +771,16 @@ function list(e) {
     params.u = who.user.id;
   }
   const records = e.app.findRecordsByFilter("bug_reports", filters.join(" || "), "-created", 100, 0, params);
-  return e.json(200, { items: records.map(reportJSON) });
+  // installHeader: the app can leave the id out of the URL from now on.
+  return e.json(200, { items: records.map(reportJSON), installHeader: true });
 }
 
-/** GET /api/community/bugs/{id}?install=X */
+/** GET /api/community/bugs/{id} (X-Install) */
 function view(e) {
   return e.json(200, reportJSON(ownReport(e)));
 }
 
-/** DELETE /api/community/bugs/{id}?install=X: the record goes at once, the issue is blanked. */
+/** DELETE /api/community/bugs/{id} (X-Install): the record goes at once, the issue is blanked. */
 function remove(e) {
   const record = ownReport(e);
   const issue = record.getInt("issue");
