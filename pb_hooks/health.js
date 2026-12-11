@@ -28,7 +28,7 @@ const MAX_MESSAGE = 300;
  */
 const FEATURES = [
   { patch: "Navigation bar", parts: ["Floating bar", "Fill under sheets", "Refraction", "Glass selection"] },
-  { patch: "Liquid Glass", parts: ["Header glass", "Reels glass", "Frosted screen edges"] },
+  { patch: "Liquid Glass", parts: ["Header glass", "Reels glass", "Frosted screen edges", "Glass chats"] },
   { patch: "Navigation buttons", parts: ["Hiding tabs", "Activity"] },
   { patch: "Hide ads", parts: ["Sponsored posts", "Ad units in the feed", "Group chat button"] },
   { patch: "Disable Reels", parts: ["Home feed", "Explore", "Stop scrolling", "Block Reels player"] },
