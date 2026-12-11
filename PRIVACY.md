@@ -11,7 +11,7 @@ You can always leave: turn off bug reports and Community whenever you like, in C
 Profile. Nothing more is sent after that. Have an account? Delete it there too, with everything
 you shared. Without an account, delete your bug reports one by one in Report a bug.
 
-Last updated: 10 December 2026, version 3.
+Last updated: 11 December 2026, version 4.
 
 ## Without an account
 
@@ -42,8 +42,10 @@ never linked, read or sent.
 
 - **No account needed:** anyone who agrees to this policy can send one.
 - **What a report sends:** what you write, the phone details and settings you leave on, the
-  list of your other southstar21 patches that are on if you leave it on, screenshots if you add
-  them, whether Piko or HushGram is installed (always, so the issue says so), the settings you
+  list of your other southstar21 patches that are on if you leave it on, which features of the
+  patches stopped working since Instagram last started or the time before, if you leave it on
+  (each with the error's type, a short message with any text left out, and where in the
+  patches' code it happened), screenshots if you add them, whether Piko or HushGram is installed (always, so the issue says so), the settings you
   changed in them if you say yes, and the random id made for this install, so this phone can
   list your reports. The server keeps only a one-way hash of that id. Sent while signed in, a
   report is also tied to your account, so it's listed and deleted with it.
@@ -91,6 +93,11 @@ already on GitHub may stay there. They leave the backups within 14 days. A theme
 
 If this policy changes, the app shows what changed and asks you to agree again before it
 sends anything more.
+
+What changed in version 4 (11 December 2026):
+
+- **What a report sends:** also which features of the patches stopped working, with the error's
+  type and where in the patches' code, if you leave it on. Never text from the screen.
 
 What changed in version 3 (10 December 2026):
 
