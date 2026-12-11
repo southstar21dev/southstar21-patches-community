@@ -62,6 +62,14 @@ never linked, read or sent.
   there, at their links.
 - **Limits:** a few reports a day per install, to keep spam out.
 
+## Health messages
+
+- **What this phone sends:** as Instagram starts, and when you open Health, the app asks the
+  server for my notes on the patches, such as a known issue on a new Instagram build. The
+  request carries nothing about you, your phone or your install, not even the Instagram
+  version: the app picks the notes for its version itself. The notes only say something;
+  nothing in the app is switched on or off by them.
+
 ## Logs
 
 The server keeps a log of requests (time, path, status) for 3 days, to spot errors and abuse,
@@ -98,6 +106,8 @@ What changed in version 4 (11 December 2026):
 
 - **What a report sends:** also which features of the patches stopped working, with the error's
   type and where in the patches' code, if you leave it on. Never text from the screen.
+- **Health messages:** the app asks the server for my notes on the patches as Instagram starts
+  and when you open Health. The request carries nothing about you or your phone.
 
 What changed in version 3 (10 December 2026):
 
