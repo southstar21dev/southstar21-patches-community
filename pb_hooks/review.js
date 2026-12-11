@@ -16,6 +16,8 @@
 // POST /api/community/review/bugs/{id}   {"decision": "approve", "reject" or "undo"}
 // GET  /review/bug/{id}?sig=…            the issue it would make, screenshots included
 // GET  /review/bug/{id}/shot/{n}?sig=…   one of its screenshots, while the server has them
+//
+// Health status messages, written with the same key: see health.js.
 
 /** Fewer characters than this and the key is treated as not set. */
 const MIN_KEY = 32;
@@ -343,4 +345,4 @@ function bugDecide(e) {
   return e.json(200, { decision: "approved", message: message, issue: issue, url: after.getString("url") });
 }
 
-module.exports = { queue, decide, previewPage, bugQueue, bugDecide, bugPreview, bugShot };
+module.exports = { requireKey, queue, decide, previewPage, bugQueue, bugDecide, bugPreview, bugShot };

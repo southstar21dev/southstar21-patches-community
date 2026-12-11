@@ -99,3 +99,15 @@ routerAdd("POST", "/api/community/review/bugs/{id}", (e) => require(`${__hooks}/
 routerAdd("GET", "/review/bug/{id}", (e) => require(`${__hooks}/review.js`).bugPreview(e));
 
 routerAdd("GET", "/review/bug/{id}/shot/{n}", (e) => require(`${__hooks}/review.js`).bugShot(e));
+
+// Health status messages: see health.js. Read by the app, written from my tracker app.
+
+routerAdd("GET", "/api/community/health", (e) => require(`${__hooks}/health.js`).list(e));
+
+routerAdd("GET", "/api/community/review/health", (e) => require(`${__hooks}/health.js`).reviewList(e));
+
+routerAdd("POST", "/api/community/review/health", (e) => require(`${__hooks}/health.js`).create(e));
+
+routerAdd("POST", "/api/community/review/health/{id}", (e) => require(`${__hooks}/health.js`).update(e));
+
+routerAdd("DELETE", "/api/community/review/health/{id}", (e) => require(`${__hooks}/health.js`).remove(e));
