@@ -436,6 +436,52 @@ test("what's switched off stays out of the issue; Google can't be mentioned", as
   assert.deepStrictEqual(issue.labels, ["bug", "from the app", "Navigation bar", "with Piko", "with HushGram"]);
 });
 
+test("what stopped working: folded away, in code blocks, no mentions", async () => {
+  const data = report({ steps: "", phone: null, settings: null, patches: null, others: [],
+    stopped: [
+      { feature: "Glow on posts", patch: "Look", error: "NullPointerException: '@someone' `x`",
+        frames: ["android.graphics.Canvas.drawRect(Canvas.java:1)", "app.southstar21.Look.draw(Look.java:2)"] },
+      { feature: "Spacing", patch: "Look", error: "IllegalStateException", frames: [], last: true },
+    ] });
+  const sent = await sendReport(pb, data);
+  assert.strictEqual(sent.status, 200, sent.text);
+  await approve(pb, sent.json.id);
+  const r = (await call(pb, "GET", `/api/community/bugs/${sent.json.id}?install=${data.install}`)).json;
+  const issue = github.state.issues.get(r.issue);
+  assert.strictEqual(issue.body, [
+    "### What happened",
+    "",
+    data.what,
+    "",
+    "<details>",
+    "<summary><b>What stopped working</b>: Glow on posts, Spacing</summary>",
+    "",
+    "**Glow on posts** (Look)",
+    "",
+    "```",
+    "NullPointerException: '@someone' 'x'",
+    "  at android.graphics.Canvas.drawRect(Canvas.java:1)",
+    "  at app.southstar21.Look.draw(Look.java:2)",
+    "```",
+    "",
+    "**Spacing** (Look), last session",
+    "",
+    "```",
+    "IllegalStateException",
+    "```",
+    "",
+    "</details>",
+    "",
+    "---",
+    "",
+    "Reported in the app",
+    "",
+  ].join("\n"));
+
+  const tooMany = await sendReport(pb, report({ stopped: new Array(13).fill({ feature: "A", patch: "B", error: "C" }) }));
+  assert.strictEqual(tooMany.status, 400);
+});
+
 test("screenshots that won't upload: the issue still goes out, saying so", async () => {
   github.state.failUploads = true;
   try {

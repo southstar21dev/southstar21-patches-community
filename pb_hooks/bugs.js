@@ -343,6 +343,15 @@ function issueBody(record, shots) {
     }
   }
 
+  const stopped = details.stopped || [];
+  if (stopped.length) {
+    // In a code block: the error and the frames as the app read them, nothing in them a link or a mention.
+    const blocks = stopped.map((s) => `**${quiet(s.feature)}** (${quiet(s.patch)})${s.last ? ", last session" : ""}` +
+      "\n\n```\n" + [s.error].concat(s.frames.map((f) => "  at " + f)).join("\n").replace(/`/g, "'") + "\n```");
+    parts.push(`<details>\n<summary><b>What stopped working</b>: ${stopped.map((s) => quiet(s.feature)).join(", ")}` +
+      "</summary>\n\n" + blocks.join("\n\n") + "\n\n</details>");
+  }
+
   const login = record.getString("mention_login");
   parts.push("---\n\n" + (login ? "Reported in the app by @" + login : "Reported in the app"));
   return parts.join("\n\n") + "\n";
@@ -572,9 +581,27 @@ function readDraft(d) {
       others.push({ name: name, sent: sent, settings: sent ? rows(o.settings || [], 3) : [] });
     }
   }
+  let stopped = null;
+  if (d.stopped !== null && d.stopped !== undefined) {
+    if (!Array.isArray(d.stopped)) throw bad(MALFORMED);
+    if (d.stopped.length > 12) throw bad("Too many features that stopped working to send: 12 at most.");
+    stopped = [];
+    for (const s of d.stopped) {
+      if (!s || typeof s !== "object") throw bad(MALFORMED);
+      if (s.frames !== undefined && s.frames !== null && !Array.isArray(s.frames)) throw bad(MALFORMED);
+      const feature = line(s.feature);
+      if (!feature) continue;
+      const patch = line(s.patch), error = line(s.error);
+      const frames = (s.frames || []).slice(0, 8).map(line).filter((f) => !!f);
+      if (feature.length > 120 || patch.length > 120 || error.length > 200 || frames.some((f) => f.length > 200)) {
+        throw bad("What stopped working is too long to send. Update the app and try again.");
+      }
+      stopped.push({ feature, patch, error, frames, last: s.last === true });
+    }
+  }
   return {
     patch, title, what, steps,
-    details: { phone, settings, patches, others },
+    details: { phone, settings, patches, others, stopped },
     mention: d.mention === true,
   };
 }
