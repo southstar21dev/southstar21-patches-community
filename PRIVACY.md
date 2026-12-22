@@ -11,7 +11,7 @@ You can always leave: turn off bug reports and Community whenever you like, in C
 Profile. Nothing more is sent after that. Have an account? Delete it there too, with everything
 you shared. Without an account, delete your bug reports one by one in Report a bug.
 
-Last updated: 11 December 2026, version 4.
+Last updated: 22 December 2026, version 5.
 
 ## Without an account
 
@@ -49,6 +49,10 @@ never linked, read or sent.
   changed in them if you say yes, and the random id made for this install, so this phone can
   list your reports. The server keeps only a one-way hash of that id. Sent while signed in, a
   report is also tied to your account, so it's listed and deleted with it.
+- **Crashes:** if Instagram crashed in the last day, a report says so too, unless you turn off
+  What stopped working: the error's type, a short message with quoted text and links left out,
+  where in Instagram's or the patches' code it happened, and which glass parts were on screen.
+  The full crash logs stay on your phone.
 - **Screenshots:** up to 4, 10 MB each. They're public on the issue, on GitHub. Screen
   recordings can only be added on GitHub itself, with your own GitHub account.
 - **What becomes public:** the issue on GitHub, with everything the Review screen shows you
@@ -101,6 +105,11 @@ already on GitHub may stay there. They leave the backups within 14 days. A theme
 
 If this policy changes, the app shows what changed and asks you to agree again before it
 sends anything more.
+
+What changed in version 5 (22 December 2026):
+
+- **Crashes:** a bug report also says where Instagram crashed in the last day, unless you turn
+  off What stopped working. The report becomes a public issue on GitHub.
 
 What changed in version 4 (11 December 2026):
 
