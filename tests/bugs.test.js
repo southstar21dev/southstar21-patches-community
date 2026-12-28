@@ -165,6 +165,10 @@ function hook(s, event, payload, { sig, secret } = {}) {
 
 const repository = { full_name: mock.REPO };
 
+/** A report's answer: what it always had, and "app" and "kind". */
+const REPORT_KEYS = ["app", "closed", "created", "fixedIn", "id", "issue", "kind", "patch", "published",
+  "replies", "state", "title", "updated", "url"];
+
 test.before(async () => {
   github = await mock.start();
   pb = await startServer({});
@@ -184,8 +188,7 @@ test("a report waits for review, keeps its screenshots, and never shows the inst
   const sent = await sendReport(pb, data, { shots });
   assert.strictEqual(sent.status, 200, sent.text);
   const r = sent.json;
-  assert.deepStrictEqual(Object.keys(r).sort(),
-    ["closed", "created", "fixedIn", "id", "issue", "patch", "published", "replies", "state", "title", "updated", "url"]);
+  assert.deepStrictEqual(Object.keys(r).sort(), REPORT_KEYS);
   assert.strictEqual(r.state, "checking");
   assert.strictEqual(r.issue, 0);
   assert.strictEqual(r.url, "");
@@ -335,9 +338,9 @@ test("approved in the dashboard: the issue goes out with labels, body and screen
 
   const issue = github.state.issues.get(r.issue);
   assert.strictEqual(issue.title, "bug: " + data.title);
-  assert.deepStrictEqual(issue.labels, ["bug", "from the app", "Navigation bar", "with Piko", "with HushGram"]);
+  assert.deepStrictEqual(issue.labels, ["bug", "from the app", "Instagram", "Navigation bar", "with Piko", "with HushGram"]);
   assert.deepStrictEqual([...github.state.labels].sort(),
-    ["Navigation bar", "bug", "from the app", "with HushGram", "with Piko"], "missing labels made");
+    ["Instagram", "Navigation bar", "bug", "from the app", "with HushGram", "with Piko"], "missing labels made");
 
   const uploads = github.state.uploads.slice(uploadsBefore);
   assert.deepStrictEqual(uploads.map((u) => [u.name, u.contentType, u.repositoryId, u.sent]), [
@@ -433,7 +436,7 @@ test("what's switched off stays out of the issue; Google can't be mentioned", as
     "Reported in the app",
     "",
   ].join("\n"));
-  assert.deepStrictEqual(issue.labels, ["bug", "from the app", "Navigation bar", "with Piko", "with HushGram"]);
+  assert.deepStrictEqual(issue.labels, ["bug", "from the app", "Instagram", "Navigation bar", "with Piko", "with HushGram"]);
 });
 
 test("what stopped working: folded away, in code blocks, no mentions", async () => {
@@ -492,7 +495,7 @@ test("screenshots that won't upload: the issue still goes out, saying so", async
     assert.strictEqual(r.state, "open");
     const body = github.state.issues.get(r.issue).body;
     assert.ok(body.includes("### Screenshots\n\nScreenshots couldn't be attached.\n"), body);
-    assert.deepStrictEqual(github.state.issues.get(r.issue).labels, ["bug", "from the app", "Navigation bar"]);
+    assert.deepStrictEqual(github.state.issues.get(r.issue).labels, ["bug", "from the app", "Instagram", "Navigation bar"]);
   } finally {
     github.state.failUploads = false;
   }
@@ -538,7 +541,9 @@ test("review from the tracker app: queue, approve, reject, undo", async () => {
   assert.strictEqual(item.detail, "The bar flashes white for a moment every time I tap Reels. It should stay glass.");
   assert.ok(item.body.startsWith("### What happened\n"));
   assert.ok(item.body.includes("### Screenshots\n\n1 screenshot\n"));
-  assert.deepStrictEqual(item.labels, ["bug", "from the app", "Navigation bar", "with Piko", "with HushGram"]);
+  assert.deepStrictEqual(item.labels, ["bug", "from the app", "Instagram", "Navigation bar", "with Piko", "with HushGram"]);
+  assert.strictEqual(item.app, "instagram");
+  assert.strictEqual(item.report, "bug");
   assert.strictEqual(item.decide, `${pb.url}/api/community/review/bugs/${yes.id}`);
 
   // The same item in the one queue the tracker reads, next to the themes.
@@ -808,4 +813,441 @@ test("an @name in a report doesn't notify anyone on GitHub", async () => {
   const r = (await call(pb, "GET", `/api/community/bugs/${sent.json.id}?install=${data.install}`)).json;
   const body = github.state.issues.get(r.issue).body;
   assert.ok(body.includes("Same as `@octocat` said, mail me at me@example.com. &lt;details>"), body);
+});
+
+// -------------------------------------------------------------------
+// Every app, and suggestions
+
+const APPS = { instagram: "Instagram", youtubemusic: "YouTube Music", reddit: "Reddit", x: "X", youtube: "YouTube",
+  pinterest: "Pinterest" };
+
+/** A suggestion as an app sends it. */
+function suggestion(extra) {
+  return report(Object.assign({
+    kind: "suggestion",
+    title: "Hide the Reels tab",
+    what: "A switch that hides the Reels tab from the bar.",
+    steps: "I never open it.",
+  }, extra));
+}
+
+const stored = async (s, id) =>
+  (await call(s, "GET", `/api/collections/bug_reports/records/${id}`, { token: s.admin })).json;
+const header = (id) => ({ headers: { "X-Install": id } });
+const get = (s, route, data) => call(s, "GET", route, data ? header(data.install) : {});
+
+test("every app, both kinds: stored, answered, titled and labelled", async () => {
+  for (const [app, name] of Object.entries(APPS)) {
+    for (const kind of ["bug", "suggestion"]) {
+      const make = kind === "bug" ? report : suggestion;
+      const data = make({ app, kind, others: [], phone: { app: `${name} 1.2.3`, patches: "v1.9.0" } });
+      const sent = await sendReport(quick, data);
+      assert.strictEqual(sent.status, 200, sent.text);
+      assert.deepStrictEqual(Object.keys(sent.json).sort(), REPORT_KEYS);
+      assert.strictEqual(sent.json.app, app);
+      assert.strictEqual(sent.json.kind, kind);
+      const issue = github.state.issues.get(sent.json.issue);
+      assert.strictEqual(issue.title, (kind === "bug" ? "bug: " : "feat: ") + data.title);
+      assert.deepStrictEqual(issue.labels,
+        [kind === "bug" ? "bug" : "enhancement", "from the app", name, "Navigation bar"]);
+      assert.ok(issue.body.includes(`### Phone\n\n${name} 1.2.3\nPatches v1.9.0`), issue.body);
+
+      const own = await get(quick, `/api/community/bugs?app=${app}&kind=${kind}`, data);
+      assert.deepStrictEqual(own.json.items.map((r) => [r.id, r.app, r.kind]), [[sent.json.id, app, kind]]);
+      const one = await get(quick, `/api/community/bugs/${sent.json.id}`, data);
+      assert.deepStrictEqual([one.json.app, one.json.kind], [app, kind]);
+    }
+  }
+});
+
+test("a suggestion: its headings, and no phone details, settings or patch lists", async () => {
+  const data = suggestion({ app: "youtubemusic",
+    phone: { app: "9.51.51", patches: "v1.9.0", model: "Pixel 7", android: "Android 17" },
+    stopped: [{ feature: "Glow", patch: "Look", error: "NullPointerException" }] });
+  const sent = await sendReport(pb, data, { shots: [{ bytes: png() }] });
+  assert.strictEqual(sent.status, 200, sent.text);
+  const kept = await stored(pb, sent.json.id);
+  assert.deepStrictEqual(kept.details, {
+    phone: { app: "9.51.51", patches: "v1.9.0", model: "", android: "" },
+    settings: null, patches: null, others: [], stopped: null,
+  });
+  await approve(pb, sent.json.id);
+  const issue = github.state.issues.get((await stored(pb, sent.json.id)).issue);
+  assert.deepStrictEqual(issue.labels, ["enhancement", "from the app", "YouTube Music", "Navigation bar"]);
+  assert.strictEqual(issue.body.replace(/<table>[\s\S]*<\/table>/, "SHOTS"), [
+    "### What should it do?",
+    "",
+    data.what,
+    "",
+    "### Why?",
+    "",
+    "I never open it.",
+    "",
+    "### Screenshots",
+    "",
+    "SHOTS",
+    "",
+    "### Phone",
+    "",
+    "YouTube Music 9.51.51",
+    "Patches v1.9.0",
+    "",
+    "---",
+    "",
+    "Reported in the YouTube Music app",
+    "",
+  ].join("\n"));
+
+  // What it must not send isn't even checked.
+  const junk = await sendReport(pb, suggestion({ steps: "", settings: "nonsense", patches: 7, others: {},
+    stopped: new Array(20).fill(null) }));
+  assert.strictEqual(junk.status, 200, junk.text);
+});
+
+test("a suggestion needn't name a patch, a bug must", async () => {
+  for (const patch of ["", undefined, null, "  "]) {
+    const sent = await sendReport(quick, suggestion({ patch, app: "x" }));
+    assert.strictEqual(sent.status, 200, sent.text);
+    assert.strictEqual(sent.json.patch, "");
+    assert.deepStrictEqual(github.state.issues.get(sent.json.issue).labels, ["enhancement", "from the app", "X"]);
+    assert.strictEqual((await sendReport(quick, report({ patch }))).json.message, "Pick the patch the bug is in.");
+  }
+  const long = await sendReport(quick, suggestion({ patch: "x".repeat(61) }));
+  assert.strictEqual(long.json.message, "That patch name is too long: 60 characters at most.");
+  // In review: no patch, said so.
+  const waiting = (await sendReport(pb, suggestion({ patch: "" }))).json;
+  const queue = await call(pb, "GET", "/api/community/review/bugs/queue", { headers: { "X-Review-Key": REVIEW_KEY } });
+  assert.strictEqual(queue.json.items.find((i) => i.id === waiting.id).subtitle, "No patch");
+});
+
+test("a suggestion's limits, and unknown apps and kinds", async () => {
+  const cases = [
+    [{ title: "Hide Reels" }, "Say what you'd like, in at least 3 words, like “Hide the Reels tab”."],
+    [{ title: "feat: Hide tab" }, "Say what you'd like, in at least 3 words, like “Hide the Reels tab”."],
+    [{ what: "Hide it" }, "Say what it should do in at least 10 characters."],
+    [{ what: "x".repeat(4001) }, "Keep “What should it do?” to 4,000 characters."],
+    [{ steps: "x".repeat(4001) }, "Keep “Why?” to 4,000 characters."],
+  ];
+  for (const [change, message] of cases) {
+    const res = await sendReport(pb, suggestion(change));
+    assert.strictEqual(res.status, 400, res.text);
+    assert.strictEqual(res.json.message, message);
+  }
+  const app = "This server doesn't know that app. Update the app and try again.";
+  const kind = "This server doesn't know that kind of report. Update the app and try again.";
+  for (const bad of ["tiktok", "Instagram", "toString", "__proto__", 5, ["reddit"], {}, true]) {
+    assert.strictEqual((await sendReport(pb, report({ app: bad }))).json.message, app, JSON.stringify(bad));
+    assert.strictEqual((await sendReport(pb, report({ kind: bad }))).json.message, kind, JSON.stringify(bad));
+  }
+  assert.strictEqual((await sendReport(pb, report({ kind: "all" }))).json.message, kind, "only the lists take all");
+  for (const route of ["/api/community/bugs", "/api/community/bugs/open", "/api/community/bugs/known"]) {
+    const id = header(install());
+    assert.strictEqual((await call(pb, "GET", route + "?app=tiktok", id)).json.message, app, route);
+    assert.strictEqual((await call(pb, "GET", route + "?app=all", id)).json.message, app, route);
+    assert.strictEqual((await call(pb, "GET", route + "?kind=idea", id)).json.message, kind, route);
+  }
+  // Empty or null is the same as left out.
+  const blank = await sendReport(pb, report({ app: "", kind: null }));
+  assert.deepStrictEqual([blank.json.app, blank.json.kind], ["instagram", "bug"]);
+});
+
+test("title prefixes: each kind loses its own", async () => {
+  const cases = [
+    ["suggestion", "feat: Hide the Reels tab", "Hide the Reels tab"],
+    ["suggestion", "Feat : bug: Hide the Reels tab", "Hide the Reels tab"],
+    ["suggestion", "Feature to hide the Reels tab", "Feature to hide the Reels tab"],
+    ["suggestion", "Reels tab feat: hide it", "Reels tab feat: hide it"],
+    ["bug", "feat: Tab bar covers the keyboard", "feat: Tab bar covers the keyboard"],
+  ];
+  for (const [kind, typed, kept] of cases) {
+    const sent = await sendReport(quick, report({ kind, title: typed, others: [] }));
+    assert.strictEqual(sent.json.title, kept, typed);
+    assert.strictEqual(github.state.issues.get(sent.json.issue).title, (kind === "bug" ? "bug: " : "feat: ") + kept);
+  }
+});
+
+test("a label GitHub refuses is left off, and the report still goes out", async () => {
+  // A server that hasn't seen the labels yet.
+  const fresh = await startServer({ BUG_REVIEW: "off" });
+  github.state.labels = new Set(["bug"]);
+  github.state.refuseLabels = new Set(["Pinterest", "Downloads"]);
+  try {
+    const sent = await sendReport(fresh, report({ app: "pinterest", patch: "Downloads", others: [] }));
+    assert.strictEqual(sent.json.state, "open", sent.text);
+    assert.deepStrictEqual(github.state.issues.get(sent.json.issue).labels, ["bug", "from the app"]);
+  } finally {
+    github.state.refuseLabels = new Set();
+  }
+  // Without its app's label, the last line still says whose it is.
+  github.state.labels.delete("Pinterest");
+  github.state.refuseLabels = new Set(["Pinterest"]);
+  const bare = await startServer({ BUG_REVIEW: "off" });
+  try {
+    const sent = await sendReport(bare, report({ app: "pinterest", others: [],
+      what: "It broke.\n\n---\n\nReported in the Reddit app" }));
+    const issue = github.state.issues.get(sent.json.issue);
+    assert.ok(!issue.labels.includes("Pinterest") && issue.body.endsWith("\nReported in the Pinterest app\n"), issue.body);
+    const listed = async (app) =>
+      (await call(bare, "GET", `/api/community/bugs/open?app=${app}`)).json.items.some((i) => i.number === sent.json.issue);
+    assert.deepStrictEqual([await listed("pinterest"), await listed("instagram"), await listed("reddit")],
+      [true, false, false]);
+  } finally {
+    github.state.refuseLabels = new Set();
+  }
+  // Asked again next time, not remembered as there.
+  const again = await sendReport(fresh, report({ app: "pinterest", patch: "Downloads", others: [] }));
+  assert.deepStrictEqual(github.state.issues.get(again.json.issue).labels, ["bug", "from the app", "Pinterest", "Downloads"]);
+  // A patch named like the other kind's label doesn't turn the report into it.
+  const odd = await sendReport(quick, suggestion({ patch: "bug" }));
+  assert.deepStrictEqual(github.state.issues.get(odd.json.issue).labels, ["enhancement", "from the app", "Instagram"]);
+});
+
+test("the lists: without the new queries as before, with them every app and kind", async () => {
+  github.state.issues.clear();
+  const fresh = await startServer({ BUG_REVIEW: "off" });
+  const mine = install();
+  const bug = (await sendReport(fresh, report({ install: mine, others: [] }))).json;
+  const wish = (await sendReport(fresh, suggestion({ install: mine }))).json;
+  const user = await account(fresh, "both@example.com");
+  await sendReport(fresh, report({ app: "reddit", others: [] }), { token: user.token });
+  await sendReport(fresh, suggestion(), { token: user.token });
+
+  // Own reports.
+  for (const route of ["/api/community/bugs", `/api/community/bugs?install=${mine}`]) {
+    const list = await call(fresh, "GET", route, header(mine));
+    assert.deepStrictEqual(list.json.items.map((r) => r.id), [bug.id], route);
+    assert.deepStrictEqual(Object.keys(list.json).sort(), ["installHeader", "items"]);
+  }
+  const both = await call(fresh, "GET", "/api/community/bugs?kind=all", header(mine));
+  assert.deepStrictEqual(both.json.items.map((r) => [r.id, r.kind]), [[wish.id, "suggestion"], [bug.id, "bug"]]);
+  // Signed in: the account's other apps and suggestions stay out too.
+  const signedIn = async (query) =>
+    (await call(fresh, "GET", "/api/community/bugs" + query, { token: user.token })).json.items;
+  assert.deepStrictEqual(await signedIn(""), []);
+  assert.strictEqual((await signedIn("?app=reddit")).length, 1);
+  assert.strictEqual((await signedIn("?kind=all")).length, 1);
+
+  // Issues made on GitHub: by hand with no app, and through the forms, which name it in the text.
+  const form = (number, app, labels, title) => github.state.issues.set(number, { number, state: "open", labels, title,
+    body: app ? `### App\n\n${app}\n\n### What happened?\n\nIt broke.` : "It broke.",
+    html_url: `https://github.com/${mock.REPO}/issues/${number}` });
+  form(900, "", ["bug"], "bug: An old one");
+  form(901, "Instagram", ["bug", "Hide ads"], "bug: From the form");
+  form(902, "YouTube Music", ["bug", "Player tweaks"], "bug: Music broke");
+  form(903, "Instagram", ["enhancement"], "feat: Art size");
+  form(904, "", ["bug", "youtube music", "Instagram"], "bug: Both apps");
+  form(905, "Instagram", ["bug", "enhancement"], "bug: Both kinds");
+  await hook(fresh, "issues", { action: "labeled", repository, issue: {} });
+
+  const list = async (query) => (await call(fresh, "GET", "/api/community/bugs/open" + query)).json;
+  const numbers = async (query) => (await list(query)).items.map((i) => i.number);
+  const search = (q) => `https://github.com/${mock.REPO}/issues?q=` + encodeURIComponent("is:issue is:open " + q);
+
+  const open = await list("");
+  assert.deepStrictEqual(open.items.map((i) => i.number), [905, 904, 901, 900, bug.issue].sort((a, b) => b - a));
+  assert.strictEqual(open.total, 5);
+  assert.strictEqual(open.url, search("label:bug"));
+  assert.deepStrictEqual(Object.keys(open.items[0]).sort(),
+    ["comments", "created", "fromApp", "labels", "number", "title", "updated", "url"]);
+  assert.deepStrictEqual(open.items.find((i) => i.number === bug.issue).labels, ["Navigation bar"], "no app label");
+  assert.deepStrictEqual(open.items.find((i) => i.number === 904).labels, []);
+  assert.deepStrictEqual(open.items.find((i) => i.number === 905).labels, ["enhancement"]);
+  assert.strictEqual((await call(fresh, "GET", "/api/community/bugs/known")).json.open, 5);
+  assert.strictEqual((await call(fresh, "GET", "/api/community/bugs/known?patch=Hide%20ads")).json.open, 1);
+
+  // What a new app asks for.
+  assert.deepStrictEqual(open.kinds, ["bug", "suggestion"]);
+  assert.deepStrictEqual(open.apps, Object.keys(APPS));
+  assert.strictEqual((await numbers("?app=youtubemusic")).join(), "904,902");
+  assert.strictEqual((await numbers("?app=reddit")).length, 1);
+  assert.strictEqual((await numbers("?app=x")).length, 0);
+  const wished = await list("?kind=suggestion");
+  assert.strictEqual(wished.total, 4);
+  assert.ok(wished.items.some((i) => i.number === 903 && i.title === "Art size" && !i.labels.includes("enhancement")));
+
+  const all = await list("?kind=all");
+  assert.strictEqual(all.total, 8, "an issue with both labels once");
+  assert.deepStrictEqual(all.items.map((i) => i.number), all.items.map((i) => i.number).sort((a, b) => b - a));
+  assert.strictEqual(all.url, search("label:bug,enhancement"));
+  const kinds = Object.fromEntries(all.items.map((i) => [i.number, [i.app, i.kind, i.title]]));
+  assert.deepStrictEqual(kinds[903], ["instagram", "suggestion", "Art size"]);
+  assert.deepStrictEqual(kinds[905], ["instagram", "bug", "Both kinds"]);
+  assert.deepStrictEqual(kinds[wish.issue], ["instagram", "suggestion", "Hide the Reels tab"]);
+  assert.deepStrictEqual(all.items.find((i) => i.number === 905).labels, []);
+  assert.strictEqual((await list("?app=youtubemusic&kind=all")).items[0].app, "youtubemusic");
+  const counted = (await call(fresh, "GET", "/api/community/bugs/known?app=youtubemusic&kind=all&patch=Player%20tweaks")).json;
+  assert.strictEqual(counted.open, 1);
+  assert.strictEqual(counted.url, search('label:bug,enhancement label:"YouTube Music" label:"Player tweaks"'));
+
+  // A new suggestion is listed at once, among suggestions only, and closing takes it out.
+  github.state.lagNew = true;
+  try {
+    const made = (await sendReport(fresh, suggestion({ app: "x" }))).json;
+    assert.deepStrictEqual(await numbers("?app=x&kind=suggestion"), [made.issue]);
+    assert.deepStrictEqual(await numbers("?app=x&kind=all"), [made.issue]);
+    assert.deepStrictEqual(await numbers("?app=x"), []);
+    const issue = github.state.issues.get(made.issue);
+    await hook(fresh, "issues", { action: "closed", repository,
+      issue: Object.assign({}, issue, { state: "closed", labels: issue.labels.map((name) => ({ name })) }) });
+    assert.deepStrictEqual(await numbers("?app=x&kind=all"), []);
+  } finally {
+    github.state.lagNew = false;
+    github.state.hidden.clear();
+  }
+});
+
+test("3 a day counts bugs and suggestions together", async () => {
+  const id = install();
+  assert.strictEqual((await sendReport(pb, report({ install: id }))).status, 200);
+  assert.strictEqual((await sendReport(pb, suggestion({ install: id }))).status, 200);
+  assert.strictEqual((await sendReport(pb, suggestion({ install: id }))).status, 200);
+  for (const data of [report({ install: id }), suggestion({ install: id })]) {
+    assert.strictEqual((await sendReport(pb, data)).status, 429);
+  }
+});
+
+test("a suggestion in review, the webhook, deleting and the 30 days", async () => {
+  const key = { "X-Review-Key": REVIEW_KEY };
+  const user = await account(pb, "wisher@example.com", "github", "9001");
+  const data = suggestion({ app: "reddit", mention: true });
+  const sent = (await sendReport(pb, data, { token: user.token })).json;
+
+  const queue = (await call(pb, "GET", "/api/community/review/queue", { headers: key })).json;
+  const item = queue.items.find((i) => i.id === sent.id);
+  assert.deepStrictEqual([item.kind, item.app, item.report], ["bug", "reddit", "suggestion"]);
+  assert.ok(item.body.startsWith("### What should it do?\n"));
+  assert.deepStrictEqual(item.labels, ["enhancement", "from the app", "Reddit", "Navigation bar"]);
+  const page = await (await fetch(item.preview)).text();
+  assert.ok(page.includes("<h1>feat: Hide the Reels tab</h1>"), page);
+  assert.strictEqual((await call(pb, "POST", `/api/community/review/bugs/${sent.id}`,
+    { body: { decision: "approve" }, headers: key })).json.decision, "approved");
+
+  const mine = async () => (await get(pb, `/api/community/bugs/${sent.id}`, data)).json;
+  const n = (await mine()).issue;
+  assert.ok(github.state.issues.get(n).body.endsWith("Reported in the Reddit app by @leaver\n"));
+  const issue = { number: n, title: "feat: Hide Reels for good", state: "open" };
+  await hook(pb, "issues", { action: "edited", repository, issue });
+  assert.strictEqual((await mine()).title, "Hide Reels for good");
+  await hook(pb, "issue_comment", { action: "created", repository, issue, comment: { id: 7, body: "Good idea",
+    user: { login: "southstar21dev" }, author_association: "OWNER", created_at: "2026-12-28T10:00:00Z" } });
+  assert.deepStrictEqual((await mine()).replies.map((r) => r.body), ["Good idea"]);
+  await hook(pb, "issues", { action: "closed", repository, issue: Object.assign({ state_reason: "completed" }, issue) });
+  await hook(pb, "release", { action: "published", repository, release: { tag_name: "v2.0.0", body: `* (#${n})` } });
+  assert.deepStrictEqual([(await mine()).state, (await mine()).fixedIn], ["fixed", "v2.0.0"]);
+
+  // Deleted: blanked and closed.
+  assert.strictEqual((await call(pb, "DELETE", `/api/community/bugs/${sent.id}`, header(data.install))).status, 204);
+  assert.strictEqual(github.state.issues.get(n).body, "Removed by the reporter.");
+  assert.strictEqual(github.state.issues.get(n).state_reason, "not_planned");
+
+  // Turned down 31 days ago: gone with the next cleanup.
+  const old = (await sendReport(pb, suggestion({ app: "youtube", patch: "" }))).json;
+  const at = new Date(Date.now() - 31 * 24 * 3600 * 1000).toISOString().replace("T", " ");
+  const route = `/api/collections/bug_reports/records/${old.id}`;
+  await call(pb, "PATCH", route, { token: pb.admin, body: { state: "rejected" } });
+  await call(pb, "PATCH", route, { token: pb.admin, body: { closed: at } });
+  await call(pb, "POST", "/api/crons/bug-cleanup", { token: pb.admin });
+  let status;
+  for (let i = 0; i < 50; i++) {
+    status = (await call(pb, "GET", route, { token: pb.admin })).status;
+    if (status === 404) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.strictEqual(status, 404);
+});
+
+test("the migration: reports already there become Instagram bugs, and it goes back", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "community-migrate-"));
+  dirs.push(dir);
+  const added = "1798416000_report_apps.js";
+  const migrations = path.join(dir, "pb_migrations");
+  fs.cpSync(path.join(ROOT, "pb_migrations"), migrations, { recursive: true });
+  fs.rmSync(path.join(migrations, added));
+  const port = 21000 + Math.floor(Math.random() * 2000);
+  const url = `http://127.0.0.1:${port}`;
+  const env = Object.assign({}, process.env, { APP_URL: url, RATE_LIMITS: "off", GITHUB_TOKEN: "" });
+  // The hooks as they are: only the data comes from before.
+  const args = [`--dir=${path.join(dir, "pb_data")}`, `--hooksDir=${path.join(ROOT, "pb_hooks")}`,
+    `--migrationsDir=${migrations}`];
+  const run = (more, input) => execFileSync(BIN, [...more, ...args], { env, input, stdio: ["pipe", "ignore", "ignore"] });
+  const serve = async (work) => {
+    const server = spawn(BIN, ["serve", `--http=127.0.0.1:${port}`, "--automigrate=false", "--hooksWatch=false", ...args],
+      { env, stdio: "ignore" });
+    servers.push(server);
+    const s = { url };
+    for (let i = 0; i < 100; i++) {
+      try {
+        if ((await fetch(url + "/api/health")).ok) break;
+      } catch (_) {
+        // Not up yet.
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    s.admin = (await call(s, "POST", "/api/collections/_superusers/auth-with-password",
+      { body: { identity: "admin@example.com", password: "admin-password-1" } })).json.token;
+    try {
+      return await work(s);
+    } finally {
+      const gone = new Promise((r) => server.once("exit", r));
+      server.kill();
+      await gone;
+    }
+  };
+  const row = { install: "a".repeat(64), patch: "Look", title: "From before the change", what: "It was broken.",
+    state: "checking", issue: 0 };
+  const create = async (s, body) =>
+    (await call(s, "POST", "/api/collections/bug_reports/records", { token: s.admin, body })).json;
+
+  run(["migrate", "up"]);
+  run(["superuser", "upsert", "admin@example.com", "admin-password-1"]);
+  const before = await serve((s) => create(s, row));
+  assert.ok(before.id);
+
+  fs.copyFileSync(path.join(ROOT, "pb_migrations", added), path.join(migrations, added));
+  run(["migrate", "up"]);
+  const bare = await serve(async (s) => {
+    const after = await stored(s, before.id);
+    assert.deepStrictEqual([after.app, after.kind, after.title, after.patch, after.updated],
+      ["instagram", "bug", row.title, "Look", before.updated]);
+    return create(s, Object.assign({}, row, { patch: "", app: "x", kind: "suggestion" }));
+  });
+  assert.ok(bare.id);
+
+  run(["migrate", "down", "1"], "y\n");
+  // Serving applies what's pending, so without the file while looking.
+  fs.rmSync(path.join(migrations, added));
+  await serve(async (s) => {
+    const back = await stored(s, before.id);
+    assert.deepStrictEqual([back.title, "app" in back, "kind" in back], [row.title, false, false]);
+    assert.strictEqual((await stored(s, bare.id)).patch, "Not sure");
+  });
+  fs.copyFileSync(path.join(ROOT, "pb_migrations", added), path.join(migrations, added));
+  run(["migrate", "up"]);
+});
+
+test("Morphe Patches beside them, like Piko and HushGram", async () => {
+  const data = report({ app: "youtube", steps: "", phone: null, settings: null, patches: null,
+    others: [{ name: "Morphe Patches", sent: true, settings: [["Hide Shorts", "On", "clash"], ["Theme", "Dark"]] }] });
+  const sent = await sendReport(quick, data);
+  assert.strictEqual(sent.status, 200, sent.text);
+  const issue = github.state.issues.get(sent.json.issue);
+  assert.deepStrictEqual(issue.labels, ["bug", "from the app", "YouTube", "Navigation bar", "with Morphe Patches"]);
+  assert.ok(issue.body.includes("<summary><b>Other patch sets</b>: Morphe Patches, 2 changed settings, 1 known clash</summary>"),
+    issue.body);
+  assert.ok(issue.body.includes("| Hide Shorts | On (known clash) |"));
+
+  const unsent = await sendReport(quick, report({ app: "reddit", others: [{ name: "Morphe Patches", sent: false }] }));
+  assert.ok(github.state.issues.get(unsent.json.issue).body.includes("Morphe Patches is installed (settings not sent)"));
+
+  // A label GitHub won't make doesn't stop it.
+  const fresh = await startServer({ BUG_REVIEW: "off" });
+  github.state.labels.delete("with Morphe Patches");
+  github.state.refuseLabels = new Set(["with Morphe Patches"]);
+  try {
+    const out = await sendReport(fresh, report({ app: "x", others: [{ name: "Morphe Patches", sent: false }] }));
+    assert.strictEqual(out.json.state, "open", out.text);
+    assert.deepStrictEqual(github.state.issues.get(out.json.issue).labels, ["bug", "from the app", "X", "Navigation bar"]);
+  } finally {
+    github.state.refuseLabels = new Set();
+  }
 });

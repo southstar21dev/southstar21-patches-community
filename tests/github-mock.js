@@ -19,6 +19,8 @@ function start() {
     logins: { "583231": "glassfan", "9001": "leaver" },
     failUploads: false,
     failIssues: false,
+    // Labels GitHub won't make.
+    refuseLabels: new Set(),
     // GitHub's issue list lagging behind: new issues stay out of it until shown.
     lagNew: false,
     hidden: new Set(),
@@ -69,6 +71,7 @@ function start() {
       }
       if (req.method === "POST" && path === base + "/labels") {
         const { name } = json();
+        if (state.refuseLabels.has(name)) return send(403, { message: "Resource not accessible by personal access token" });
         if (state.labels.has(name)) return send(422, { message: "Validation Failed" });
         state.labels.add(name);
         return send(201, { name });

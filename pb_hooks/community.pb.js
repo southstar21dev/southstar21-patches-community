@@ -19,6 +19,11 @@ onRecordCreateRequest((e) => {
   e.next();
 }, "themes");
 
+onRecordUpdate((e) => {
+  require(`${__hooks}/community.js`).prepareThemeUpdate(e.record);
+  e.next();
+}, "themes");
+
 onRecordAfterCreateSuccess((e) => {
   require(`${__hooks}/community.js`).recountRatings(e.app, e.record.getString("theme"));
   e.next();

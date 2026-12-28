@@ -6,7 +6,10 @@
 //                which PocketBase reads as its own sign-in). Left out: off.
 //
 // GET  /api/community/review/queue   the themes and bug reports waiting, oldest first, and the
-//                                    last decided; each item says its "kind": "theme" or "bug"
+//                                    last decided; each item says its "kind": "theme" or "bug",
+//                                    and its "app".
+//                                    "bug" is a report from an app: its "app", and "report",
+//                                    "bug" or "suggestion"
 // POST /api/community/review/{id}    a theme: {"decision": "approve", "reject" or "undo", "note"}
 // GET  /review/{id}?sig=…            a theme's page while it waits (the queue gives the link)
 //
@@ -71,6 +74,7 @@ function item(app, base, theme) {
   return {
     id: theme.id,
     kind: "theme",
+    app: theme.getString("app") || "instagram",
     title: theme.getString("name"),
     subtitle: handle ? "by " + handle : "",
     detail: code,
@@ -178,8 +182,11 @@ function bugItem(app, base, report) {
   return {
     id: report.id,
     kind: "bug",
+    app: bugs.appOf(report),
+    report: bugs.kindOf(report),
     title: report.getString("title"),
-    subtitle: report.getString("patch") + (count ? (count === 1 ? ", 1 screenshot" : `, ${count} screenshots`) : ""),
+    subtitle: (report.getString("patch") || "No patch") +
+      (count ? (count === 1 ? ", 1 screenshot" : `, ${count} screenshots`) : ""),
     detail: what.length > 280 ? what.substring(0, 279).trim() + "\u2026" : what,
     body: bugs.issueBody(report, count ? (count === 1 ? "1 screenshot" : `${count} screenshots`) : ""),
     labels: bugs.labelsOf(report),
@@ -264,7 +271,7 @@ function bugPreview(e) {
   .shots img { width: 180px; border-radius: 12px; display: block; }
   pre { white-space: pre-wrap; word-break: break-word; background: #121217; border-radius: 14px; padding: 16px; font: 13px/1.5 ui-monospace, Menlo, monospace; color: #E5E5EA; }
 </style></head><body><main>
-<h1>${escapeHTML(bugs.ISSUE_PREFIX + report.getString("title"))}</h1>
+<h1>${escapeHTML(bugs.KINDS[bugs.kindOf(report)].prefix + report.getString("title"))}</h1>
 <p class="note">${note}</p>
 <div class="labels">${labels}</div>
 ${shots ? `<div class="shots">${shots}</div>` : ""}

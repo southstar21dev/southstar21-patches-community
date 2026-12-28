@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>{{.name}}: a glass bar for Instagram</title>
+<title>{{.name}}: a glass bar for {{.appName}}</title>
 <meta name="description" content="A Liquid Glass navigation bar by {{.handle}}. Try it with southstar21 Patches.">
-<meta property="og:title" content="{{.name}}: a glass bar for Instagram">
+<meta property="og:title" content="{{.name}}: a glass bar for {{.appName}}">
 <meta property="og:description" content="A Liquid Glass navigation bar by {{.handle}}. Try it with southstar21 Patches.">
 <meta property="og:url" content="{{.url}}">
 <meta name="theme-color" content="#07070A">
@@ -84,7 +84,7 @@
   <div class="by">{{if .handle}}<span class="avatar">{{slice .handle 0 1}}</span>{{.handle}}<span class="sep">|</span>{{end}}{{.adds}}</div>
 
   <div class="actions">
-    {{if not .review}}<a class="button open" id="open" href="#get">Open in Instagram</a>{{end}}
+    {{if not .review}}<a class="button open" id="open" href="#get">Open in {{.appName}}</a>{{end}}
     <button class="button copy" id="copy" type="button"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="3" stroke="#fff" stroke-width="2" fill="none"/><path d="M16 5H7a3 3 0 0 0-3 3v9" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></svg><span>Copy code</span></button>
   </div>
   <div class="code">{{.code}}</div>
@@ -96,7 +96,7 @@
     <div class="steps">
       <div><b>1</b>Get Morphe Manager</div>
       <div><b>2</b>Add southstar21 Patches</div>
-      <div><b>3</b>Turn on Community themes</div>
+      <div><b>3</b>Turn on {{.patch}}</div>
     </div>
     <a href="https://github.com/southstar21dev/southstar21-patches">Get the patches</a>
   </div>
@@ -108,10 +108,11 @@
   if (!open) {
     // The review page: nothing to open yet.
   } else if (/Android/i.test(navigator.userAgent)) {
-    // Patched Instagram opens the theme; without it, the fallback brings you back here, to
+    // The patched app opens the theme; without it, the fallback brings you back here, to
     // how to get it.
     open.href = "intent://theme/" + encodeURIComponent(theme.id) + "?code=" + encodeURIComponent(theme.code) +
-      "#Intent;scheme=southstar21;package=com.instagram.android;S.browser_fallback_url=" +
+      "#Intent;scheme=" + theme.scheme + ";" + (theme.package ? "package=" + theme.package + ";" : "") +
+      "S.browser_fallback_url=" +
       encodeURIComponent(theme.page + "#get") + ";end";
   } else {
     open.hidden = true;

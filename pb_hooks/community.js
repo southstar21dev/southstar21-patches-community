@@ -8,6 +8,36 @@ const buildcode = require(`${__hooks}/buildcode.js`);
 const MAX_PENDING = 5;
 const AVATARS = 12;
 
+/** The apps with themes, as their names are written for people. */
+const APPS = {
+  instagram: "Instagram",
+  youtubemusic: "YouTube Music",
+  reddit: "Reddit",
+  x: "X",
+  youtube: "YouTube",
+  pinterest: "Pinterest",
+};
+/** A Theme of the Month each: Instagram's, the four with its settings, and YouTube Music's. */
+const MONTH_GROUPS = [["instagram"], ["reddit", "x", "youtube", "pinterest"], ["youtubemusic"]];
+
+/**
+ * The apps whose themes the request can show (?apps=reddit,x). Released Instagram versions say
+ * nothing and can only read Instagram's codes, so that's what nothing means. The themes
+ * collection's rules say the same (pb_migrations).
+ */
+function appsAsked(e) {
+  const asked = e.request.url.query().get("apps");
+  if (!asked) return ["instagram"];
+  return asked.split(",").filter((a) => Object.prototype.hasOwnProperty.call(APPS, a));
+}
+
+/** `column IN (...)` for those apps, its values put into `params`. Never true for no apps. */
+function inApps(column, apps, params) {
+  if (!apps.length) return "0";
+  apps.forEach((a, i) => (params["app" + i] = a));
+  return `${column} IN (${apps.map((_, i) => `{:app${i}}`).join(", ")})`;
+}
+
 /** A name that fits on a line: no line breaks or runs of spaces, at most 40 characters. */
 function cleanName(name) {
   const s = String(name || "").replace(/\s+/g, " ").trim();
@@ -28,13 +58,18 @@ function prepareUser(record) {
  */
 function prepareTheme(e) {
   const record = e.record;
-  let code;
+  let build;
   try {
-    code = buildcode.canonical(record.getString("code"));
+    build = buildcode.parse(record.getString("code"));
   } catch (err) {
     throw new BadRequestError(err.message);
   }
+  const code = buildcode.encode(build.values, build.app);
+  const look = buildcode.look(build);
   record.set("code", code);
+  // Whose it is follows from the code, never from what the request says.
+  record.set("app", build.app);
+  record.set("look", look);
   const name = cleanName(record.getString("name"));
   if (!name) throw new BadRequestError("Give your theme a name.");
   record.set("name", name);
@@ -52,11 +87,23 @@ function prepareTheme(e) {
   }
   let same = null;
   try {
-    same = e.app.findFirstRecordByData("themes", "code", code);
+    same = e.app.findFirstRecordByFilter("themes", "code = {:c} || look = {:l}", { c: code, l: look });
   } catch (_) {
     // Not shared yet.
   }
   if (same) throw new BadRequestError("This build is already in Community.");
+}
+
+/** A code changed in the dashboard takes its app and look with it. */
+function prepareThemeUpdate(record) {
+  if (record.original().getString("code") === record.getString("code")) return;
+  try {
+    const build = buildcode.parse(record.getString("code"));
+    record.set("app", build.app);
+    record.set("look", buildcode.look(build));
+  } catch (_) {
+    // Not a code: the dashboard's own checks say so.
+  }
 }
 
 /** A theme's rating totals, counted again after a rating changes. */
@@ -136,8 +183,9 @@ function periodStart(period, now) {
 }
 
 /**
- * GET /api/community/top?period=week|month|all&limit=50: approved themes ranked by the adds in
- * the period (all: every add), with their creators, for Trending and the leaderboards.
+ * GET /api/community/top?period=week|month|all&limit=50&apps=A,B: approved themes of those apps
+ * ranked by the adds in the period (all: every add), with their creators, for Trending and the
+ * leaderboards. With ?apps= it also says "kinds", "apps" and "themes".
  */
 function top(e) {
   const query = e.request.url.query();
@@ -146,27 +194,33 @@ function top(e) {
   if (!(limit > 0)) limit = 50;
   limit = Math.min(limit, 100);
   const since = periodStart(period, new Date());
+  const params = { since: since, limit: limit };
+  const wanted = inApps("t.app", appsAsked(e), params);
   const rows = arrayOf(new DynamicModel({
-    id: "", name: "", code: "", creator: "", handle: "", avatar: 0, adds: 0, period_adds: 0,
+    id: "", app: "", name: "", code: "", creator: "", handle: "", avatar: 0, adds: 0, period_adds: 0,
     rating_sum: 0, rating_count: 0, month: "", created: "",
   }));
   e.app.db().newQuery(
-    "SELECT t.id AS id, t.name AS name, t.code AS code, t.creator AS creator, u.handle AS handle, " +
+    "SELECT t.id AS id, t.app AS app, t.name AS name, t.code AS code, t.creator AS creator, u.handle AS handle, " +
     "u.avatar AS avatar, t.adds AS adds, t.rating_sum AS rating_sum, t.rating_count AS rating_count, " +
     "t.month AS month, t.created AS created, " +
     (since
       ? "(SELECT COUNT(*) FROM adds a WHERE a.theme = t.id AND a.created >= {:since}) AS period_adds "
       : "t.adds AS period_adds ") +
-    "FROM themes t JOIN users u ON u.id = t.creator WHERE t.status = 'approved' " +
+    "FROM themes t JOIN users u ON u.id = t.creator WHERE t.status = 'approved' AND " + wanted + " " +
     "ORDER BY period_adds DESC, t.adds DESC, t.created ASC LIMIT {:limit}",
-  ).bind({ since: since, limit: limit }).all(rows);
+  ).bind(params).all(rows);
   const out = [];
   for (let i = 0; i < rows.length; i++) {
     const r = JSON.parse(JSON.stringify(rows[i]));
     r.rank = i + 1;
     out.push(r);
   }
-  return e.json(200, { period: period, items: out });
+  const answer = { period: period, items: out };
+  // A request naming its apps is told what the server takes, as the open issues answer does,
+  // here too so it doesn't hang on GitHub.
+  if (query.get("apps")) Object.assign(answer, require(`${__hooks}/bugs.js`).takes());
+  return e.json(200, answer);
 }
 
 /** POST /api/community/themes/{id}/report with {"install", "reason"}: once per install and theme. */
@@ -199,40 +253,49 @@ function report(e) {
 }
 
 /**
- * On the 1st: last month's most added theme becomes Theme of the Month, unless I picked one
- * by hand already.
+ * On the 1st: last month's most added theme becomes Theme of the Month, one for each group of
+ * apps, unless I picked one by hand already.
  */
 function pickThemeOfTheMonth(app) {
+  for (const group of MONTH_GROUPS) pickForGroup(app, group);
+}
+
+function pickForGroup(app, group) {
   const now = new Date();
   const pad = (n) => (n < 10 ? "0" : "") + n;
   const month = `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}`;
-  try {
-    app.findFirstRecordByData("themes", "month", month);
-    return;
-  } catch (_) {
-    // None yet.
-  }
+  const picked = { month: month };
+  const theirs = inApps("app", group, picked);
+  const already = arrayOf(new DynamicModel({ id: "" }));
+  app.db().newQuery("SELECT id FROM themes WHERE month = {:month} AND " + theirs + " LIMIT 1").bind(picked).all(already);
+  if (already.length) return;
   const last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
   const from = `${last.getUTCFullYear()}-${pad(last.getUTCMonth() + 1)}-01 00:00:00.000Z`;
   const to = `${month}-01 00:00:00.000Z`;
   const rows = arrayOf(new DynamicModel({ id: "", n: 0 }));
+  const params = { from: from, to: to };
+  const wanted = inApps("t.app", group, params);
   app.db().newQuery(
     "SELECT t.id AS id, (SELECT COUNT(*) FROM adds a WHERE a.theme = t.id AND a.created >= {:from} " +
     "AND a.created < {:to}) AS n FROM themes t WHERE t.status = 'approved' AND t.month = '' " +
-    "ORDER BY n DESC, t.adds DESC LIMIT 1",
-  ).bind({ from: from, to: to }).all(rows);
+    "AND " + wanted + " ORDER BY n DESC, t.adds DESC LIMIT 1",
+  ).bind(params).all(rows);
   if (rows.length === 0 || rows[0].n === 0) return;
   app.db().newQuery("UPDATE themes SET month = {:m} WHERE id = {:id}").bind({ m: month, id: rows[0].id }).execute();
 }
 
-/** GET /api/community/creators: the 50 creators whose approved themes were added most. */
+/**
+ * GET /api/community/creators?apps=A,B: the 50 creators whose approved themes were added most.
+ * With ?apps= the counts are over every app; without it, Instagram's themes only, as before.
+ */
 function creators(e) {
+  const counted = e.request.url.query().get("apps") ? "" : "AND t.app = 'instagram' ";
   const rows = arrayOf(new DynamicModel({ id: "", handle: "", avatar: 0, adds: 0, themes: 0 }));
   e.app.db().newQuery(
     "SELECT u.id AS id, u.handle AS handle, u.avatar AS avatar, " +
     "SUM(t.adds) AS adds, COUNT(t.id) AS themes " +
     "FROM themes t JOIN users u ON u.id = t.creator " +
-    "WHERE t.status = 'approved' GROUP BY u.id ORDER BY adds DESC, themes DESC LIMIT 50",
+    "WHERE t.status = 'approved' " + counted + "GROUP BY u.id ORDER BY adds DESC, themes DESC LIMIT 50",
   ).all(rows);
   return e.json(200, rows);
 }
@@ -252,7 +315,10 @@ function round(x, places) {
  * The bar as CSS numbers, from a build's values: a sketch of the glass in dark mode at
  * `width` pixels for a 390 dp wide phone. The app shows the real thing.
  */
-function preview(values, width) {
+function preview(build, width) {
+  // YouTube Music's glass has no rim, glare or tint settings, and calls the blur "blur".
+  const values = Object.assign({ rim: 100, glare: 30, tint: 0 }, build);
+  if (values.blur !== undefined) values.blur_radius = values.blur;
   const s = width / 390;
   let tint = null;
   if (values.tint === 8) tint = values.tint_custom !== undefined ? values.tint_custom : 0x5e5ce6;
@@ -317,6 +383,7 @@ function renderTheme(app, theme, review) {
   }
   const id = theme.id;
   const code = theme.getString("code");
+  const of = theme.getString("app") || "instagram";
   const base = (app.settings().meta.appURL || "").replace(/\/+$/, "");
   return $template.loadFiles(`${__hooks}/views/theme.html`).render({
     name: theme.getString("name"),
@@ -330,11 +397,21 @@ function renderTheme(app, theme, review) {
     bar: preview(buildcode.decode(code), 340),
     // For the page's script: the link into the app is built there, as html/template
     // refuses intent:// in an href.
-    app: { id: id, code: code, page: base + "/t/" + id },
+    // Instagram's link is as released. The others have a scheme each that only our patch in that
+    // app registers, and no package: a copy of the app can have another name.
+    app: {
+      id: id,
+      code: code,
+      page: base + "/t/" + id,
+      scheme: of === "instagram" ? "southstar21" : "southstar21-" + of,
+      package: of === "instagram" ? "com.instagram.android" : "",
+    },
+    appName: APPS[of],
+    patch: of === "instagram" ? "Community themes" : "Community",
   });
 }
 
 module.exports = {
-  prepareUser, prepareTheme, recountRatings, addTheme, creators, themePage, renderTheme, preview, top, report,
+  APPS, prepareUser, prepareTheme, prepareThemeUpdate, recountRatings, addTheme, creators, themePage, renderTheme, preview, top, report,
   pickThemeOfTheMonth, installHash, checkInstall,
 };

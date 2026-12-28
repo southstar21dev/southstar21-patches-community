@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Bug reports from the app: taken here, checked by me first (unless BUG_REVIEW=off), then sent
+// Bug reports and suggestions from the apps: taken here, checked by me first (unless BUG_REVIEW=off), then sent
 // to GitHub as issues by a bot account, and kept in step with those issues through GitHub's
 // webhook, so the app can show replies, closing and the release a fix landed in.
 //
@@ -20,6 +20,10 @@
 // logs (they keep the URL). Apps from before ask with ?install=X, which still works.
 // GET    /api/community/bugs/known?patch=P    the open issues for a patch, counted
 // GET    /api/community/bugs/open?patch=P     the open issues themselves, newest first
+//
+// A report says which app sent it ("app", instagram when left out) and whether it is a "bug"
+// (when left out) or a "suggestion" ("kind"). The lists take the same two as ?app= and &kind=,
+// and &kind=all for both kinds at once.
 // POST   /api/community/github/webhook        GitHub saying what changed
 //
 // Approving a report: set its state to "approved" in the dashboard (or Approve in my issue
@@ -38,11 +42,26 @@ const KNOWN_CACHE = 10 * 60 * 1000;
 const MAX_REPLIES = 300;
 const UA = "southstar21-patches-community";
 const REMOVED = "Removed by the reporter.";
-const OTHER_SETS = ["Piko", "HushGram"];
-// Issue titles on GitHub start "bug: ", as the issue form's do. The app never shows it: titles
-// lose it on the way back, and a "bug:" typed at the start isn't doubled. "Bug" in the
-// sentence itself ("Bug when I open Reels") stays, only "bug" with a colon goes.
-const ISSUE_PREFIX = "bug: ";
+const OTHER_SETS = ["Piko", "HushGram", "Morphe Patches"];
+/** The apps reports come from: what they send, and their label on GitHub. */
+const APPS = {
+  instagram: "Instagram",
+  youtubemusic: "YouTube Music",
+  reddit: "Reddit",
+  x: "X",
+  youtube: "YouTube",
+  pinterest: "Pinterest",
+};
+/**
+ * The two kinds of report. Issue titles on GitHub start with the prefix, as the issue forms'
+ * do. The app never shows it: titles lose it on the way back, and one typed at the start isn't
+ * doubled. "Bug" in the sentence itself ("Bug when I open Reels") stays, only "bug" with a
+ * colon goes. A suggestion typed as "bug:" loses that too.
+ */
+const KINDS = {
+  bug: { prefix: "bug: ", label: "bug", typed: /^(bug\s*:\s*)+/i },
+  suggestion: { prefix: "feat: ", label: "enhancement", typed: /^((feat|bug)\s*:\s*)+/i },
+};
 // A title has to say something: "Button" doesn't. The app asks for the same.
 const TITLE_MIN_WORDS = 3;
 const TITLE_MIN_CHARS = 12;
@@ -83,9 +102,18 @@ function line(v) {
   return text(v).replace(/\s+/g, " ").trim();
 }
 
-/** A title without the "bug:" GitHub's titles start with, however often it was typed. */
-function plainTitle(v) {
-  return line(v).replace(/^(bug\s*:\s*)+/i, "");
+/** A title without the "bug:" or "feat:" GitHub's titles start with, however often typed. */
+function plainTitle(v, kind) {
+  return line(v).replace(KINDS[kind].typed, "");
+}
+
+/** A report's app and kind; one with neither is an Instagram bug. */
+function appOf(record) {
+  return record.getString("app") || "instagram";
+}
+
+function kindOf(record) {
+  return record.getString("kind") || "bug";
 }
 
 /** Several lines, as written, without the ends' blank space. */
@@ -199,22 +227,36 @@ function fromBot(user) {
   return !!bot && text(user.login).toLowerCase() === bot;
 }
 
-const LABEL_COLORS = { bug: "d73a4a", "from the app": "4f5bd5" };
+const LABEL_COLORS = { bug: "d73a4a", enhancement: "a2eeef", "from the app": "4f5bd5" };
 
-/** A label on the repo, made if it isn't there yet. */
+/** GitHub down or asking to slow down: worth trying again, not a refusal. */
+function laterStatus(res) {
+  return res.statusCode >= 500 || res.statusCode === 429 ||
+    (res.statusCode === 403 && /rate limit/i.test(text(res.json && res.json.message)));
+}
+
+/**
+ * A label on the repo, made if it isn't there yet. False when GitHub won't have it: the report
+ * then goes out without that label. Throws when it's worth trying again later.
+ */
 function ensureLabel(app, name) {
   const key = "bugs:label:" + repo() + ":" + name;
-  if (app.store().get(key)) return;
-  const res = github("GET", repoPath() + "/labels/" + encodeURIComponent(name));
+  if (app.store().get(key)) return true;
+  const path = repoPath() + "/labels/" + encodeURIComponent(name);
+  let res = github("GET", path);
   if (res.statusCode === 404) {
     const color = LABEL_COLORS[name] || (name.indexOf("with ") === 0 ? "c5def5" : "ededed");
-    const made = github("POST", repoPath() + "/labels", { name: name, color: color });
-    // 422: made at the same moment by another report.
-    if (!ok(made) && made.statusCode !== 422) throw failure(`Making the label "${name}"`, made);
-  } else if (!ok(res)) {
-    throw failure(`Looking up the label "${name}"`, res);
+    res = github("POST", repoPath() + "/labels", { name: name, color: color });
+    // 422: made at the same moment by another report, or a name GitHub won't take.
+    if (res.statusCode === 422) res = github("GET", path);
+  }
+  if (laterStatus(res)) throw failure(`Making the label "${name}"`, res);
+  if (!ok(res)) {
+    app.logger().warn("A label was left off", "label", name, "status", res.statusCode);
+    return false;
   }
   app.store().set(key, true);
+  return true;
 }
 
 /** GitHub's labels are at most 50 characters. */
@@ -222,11 +264,16 @@ function labelName(patch) {
   return line(patch).substring(0, 50).trim();
 }
 
-/** The issue's labels: bug, "from the app", the patch, and "with Piko" and so on. */
+/**
+ * The issue's labels: bug or enhancement, "from the app", the app, the patch, and "with Piko",
+ * "with HushGram" or "with Morphe Patches".
+ */
 function labelsOf(record) {
-  const labels = ["bug", "from the app"];
+  const labels = [KINDS[kindOf(record)].label, "from the app", APPS[appOf(record)]];
   const patch = labelName(record.getString("patch"));
-  if (patch && labels.indexOf(patch) < 0) labels.push(patch);
+  // A patch named like a kind's label would turn the report into the other kind.
+  const taken = labels.concat(Object.keys(KINDS).map((k) => KINDS[k].label));
+  if (patch && taken.indexOf(patch) < 0) labels.push(patch);
   const details = jsonOf(record, "details", {});
   for (const other of details.others || []) {
     if (OTHER_SETS.indexOf(other.name) >= 0) labels.push("with " + other.name);
@@ -294,14 +341,18 @@ function settingsTable(rows, withClash) {
 function issueBody(record, shots) {
   const details = jsonOf(record, "details", {});
   const parts = [];
-  parts.push("### What happened\n\n" + quiet(record.getString("what")));
-  if (record.getString("steps")) parts.push("### Steps\n\n" + quiet(record.getString("steps")));
+  const suggestion = kindOf(record) === "suggestion";
+  parts.push((suggestion ? "### What should it do?" : "### What happened") + "\n\n" + quiet(record.getString("what")));
+  if (record.getString("steps")) {
+    parts.push((suggestion ? "### Why?" : "### Steps") + "\n\n" + quiet(record.getString("steps")));
+  }
   if (shots) parts.push("### Screenshots\n\n" + shots);
 
   const phone = details.phone;
   if (phone) {
     const rows = [];
-    if (phone.app) rows.push(phone.app);
+    // A version alone gets the name of the app that sent it.
+    if (phone.app) rows.push(/^\d/.test(phone.app) ? `${APPS[appOf(record)]} ${phone.app}` : phone.app);
     if (phone.patches) rows.push("Patches " + phone.patches);
     const device = [phone.model, phone.android].filter((s) => !!s).join(", ");
     if (device) rows.push(device);
@@ -353,7 +404,11 @@ function issueBody(record, shots) {
   }
 
   const login = record.getString("mention_login");
-  parts.push("---\n\n" + (login ? "Reported in the app by @" + login : "Reported in the app"));
+  // Other apps are named here, so the issue is known as theirs even without its label. What
+  // people write can't end an issue this way: it comes before.
+  const of = appOf(record);
+  const from = "Reported in the " + (of === "instagram" ? "app" : APPS[of] + " app");
+  parts.push("---\n\n" + (login ? `${from} by @${login}` : from));
   return parts.join("\n\n") + "\n";
 }
 
@@ -388,8 +443,7 @@ function publish(app, id) {
     }
     if (record.getString("state") !== "approved" || record.getInt("issue") > 0) return false;
 
-    const labels = labelsOf(record);
-    for (const label of labels) ensureLabel(app, label);
+    const labels = labelsOf(record).filter((label) => ensureLabel(app, label));
 
     const names = record.getStringSlice("shots");
     const images = [];
@@ -424,7 +478,7 @@ function publish(app, id) {
     }
 
     const res = github("POST", repoPath() + "/issues", {
-      title: ISSUE_PREFIX + record.getString("title"),
+      title: KINDS[kindOf(record)].prefix + record.getString("title"),
       body: issueBody(record, shots),
       labels: labels,
     });
@@ -481,6 +535,8 @@ function reportJSON(record) {
   else if (state === "closed") shown = fixedIn && record.getString("close_reason") !== "not_planned" ? "fixed" : "closed";
   return {
     id: record.id,
+    app: appOf(record),
+    kind: kindOf(record),
     title: record.getString("title"),
     patch: record.getString("patch"),
     created: iso(record.getDateTime("created")),
@@ -530,22 +586,56 @@ function words(s) {
   return text(s).split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 }
 
+const UNKNOWN_APP = "This server doesn't know that app. Update the app and try again.";
+const UNKNOWN_KIND = "This server doesn't know that kind of report. Update the app and try again.";
+
+/** One of [known]'s keys, or [missing] when nothing was sent. */
+function oneOf(v, known, missing, message) {
+  if (v === undefined || v === null || v === "") return missing;
+  if (typeof v !== "string" || !Object.prototype.hasOwnProperty.call(known, v)) throw bad(message);
+  return v;
+}
+
+/** How each kind's limits are worded. */
+const WORDING = {
+  bug: {
+    title: "Say what goes wrong and where, in at least 3 words, like “Tab bar covers the keyboard”.",
+    short: "Say what happened in at least 10 characters.",
+    long: "Keep “What happened” to 4,000 characters.",
+    steps: "Keep the steps to 4,000 characters.",
+  },
+  suggestion: {
+    title: "Say what you'd like, in at least 3 words, like “Hide the Reels tab”.",
+    short: "Say what it should do in at least 10 characters.",
+    long: "Keep “What should it do?” to 4,000 characters.",
+    steps: "Keep “Why?” to 4,000 characters.",
+  },
+};
+
 /** What the app sent, checked, with the limits worded for people. */
 function readDraft(d) {
   if (!d || typeof d !== "object" || Array.isArray(d)) throw bad(MALFORMED);
-  const patch = line(d.patch);
-  if (!patch) throw bad("Pick the patch the bug is in.");
-  if (patch.length > 60) throw bad("That patch name is too long: 60 characters at most.");
-  const title = plainTitle(d.title);
-  if (title.length > 120) throw bad("Keep the title to 120 characters.");
-  if (words(title) < TITLE_MIN_WORDS || title.length < TITLE_MIN_CHARS) {
-    throw bad("Say what goes wrong and where, in at least 3 words, like “Tab bar covers the keyboard”.");
+  const app = oneOf(d.app, APPS, "instagram", UNKNOWN_APP);
+  const kind = oneOf(d.kind, KINDS, "bug", UNKNOWN_KIND);
+  const say = WORDING[kind];
+  // A suggestion carries no phone model, settings, patch lists or crashes: whatever came along
+  // is dropped before it's looked at.
+  if (kind === "suggestion") {
+    const phone = d.phone && typeof d.phone === "object" ? { app: d.phone.app, patches: d.phone.patches } : d.phone;
+    d = { patch: d.patch, title: d.title, what: d.what, steps: d.steps, mention: d.mention, phone: phone };
   }
+  const patch = line(d.patch);
+  // An idea needn't be about a patch there is.
+  if (!patch && kind === "bug") throw bad("Pick the patch the bug is in.");
+  if (patch.length > 60) throw bad("That patch name is too long: 60 characters at most.");
+  const title = plainTitle(d.title, kind);
+  if (title.length > 120) throw bad("Keep the title to 120 characters.");
+  if (words(title) < TITLE_MIN_WORDS || title.length < TITLE_MIN_CHARS) throw bad(say.title);
   const what = lines(d.what);
-  if (what.length < 10) throw bad("Say what happened in at least 10 characters.");
-  if (what.length > 4000) throw bad("Keep “What happened” to 4,000 characters.");
+  if (what.length < 10) throw bad(say.short);
+  if (what.length > 4000) throw bad(say.long);
   const steps = lines(d.steps);
-  if (steps.length > 4000) throw bad("Keep the steps to 4,000 characters.");
+  if (steps.length > 4000) throw bad(say.steps);
 
   let phone = null;
   if (d.phone !== null && d.phone !== undefined) {
@@ -600,7 +690,7 @@ function readDraft(d) {
     }
   }
   return {
-    patch, title, what, steps,
+    app, kind, patch, title, what, steps,
     details: { phone, settings, patches, others, stopped },
     mention: d.mention === true,
   };
@@ -731,6 +821,8 @@ function create(e) {
   const record = new Record(e.app.findCollectionByNameOrId("bug_reports"));
   record.set("install", hash);
   if (user) record.set("user", user.id);
+  record.set("app", draft.app);
+  record.set("kind", draft.kind);
   record.set("patch", draft.patch);
   record.set("title", draft.title);
   record.set("what", draft.what);
@@ -784,11 +876,25 @@ function ownReport(e) {
   return record;
 }
 
-/** GET /api/community/bugs (X-Install) */
+/** What a list's ?kind= can be. */
+const LIST_KINDS = Object.assign({ all: true }, KINDS);
+
+/** The ?app= and ?kind= a list asks for: Instagram's bugs when left out, as older apps do. */
+function wanted(e) {
+  const query = e.request.url.query();
+  return {
+    app: oneOf(query.get("app"), APPS, "instagram", UNKNOWN_APP),
+    kind: oneOf(query.get("kind"), LIST_KINDS, "bug", UNKNOWN_KIND),
+  };
+}
+
+/** GET /api/community/bugs?app=A&kind=K (X-Install) */
 function list(e) {
   const who = asker(e);
+  const want = wanted(e);
   const filters = [];
-  const params = {};
+  const params = { app: want.app };
+  if (want.kind !== "all") params.kind = want.kind;
   if (who.hash) {
     filters.push("install = {:i}");
     params.i = who.hash;
@@ -797,7 +903,8 @@ function list(e) {
     filters.push("user = {:u}");
     params.u = who.user.id;
   }
-  const records = e.app.findRecordsByFilter("bug_reports", filters.join(" || "), "-created", 100, 0, params);
+  const records = e.app.findRecordsByFilter("bug_reports",
+    `(${filters.join(" || ")}) && app = {:app}` + (params.kind ? " && kind = {:kind}" : ""), "-created", 100, 0, params);
   // installHeader: the app can leave the id out of the URL from now on.
   return e.json(200, { items: records.map(reportJSON), installHeader: true });
 }
@@ -816,27 +923,74 @@ function remove(e) {
   return e.noContent(204);
 }
 
-/**
- * The open bug issues counted by label: {"all": 12, "labels": {"Navigation bar": 2, ...}}.
- * One look at GitHub every 10 minutes serves every patch, whatever the app asks for.
- */
+// -------------------------------------------------------------------
+// The open issues
+//
+// One look at GitHub every 10 minutes per kind serves every app and patch, whatever is asked.
+
 /** Forgets the open issues looked up, so the next look sees a change at once. */
 function forgetOpen(app) {
-  app.store().remove("bugs:open:" + repo());
+  for (const kind of Object.keys(KINDS)) app.store().remove(openKey(kind));
 }
 
-/** An issue as the open list keeps it. */
-function listed(issue, names) {
+function openKey(kind) {
+  return "bugs:open:" + repo() + ":" + kind;
+}
+
+/**
+ * The apps an issue is about: its app labels; without one, the last line of an issue sent from
+ * the app, or the issue form's App answer; and Instagram when it says neither.
+ */
+function appsOf(issue, names) {
+  const lower = names.map((n) => n.toLowerCase());
+  const labelled = Object.keys(APPS).filter((a) => lower.indexOf(APPS[a].toLowerCase()) >= 0);
+  if (labelled.length) return labelled;
+  const sent = text(issue.body).match(/\nReported in the ([^\n\r]+?) app(?: by @[A-Za-z0-9-]+)?\s*$/);
+  const sender = sent ? Object.keys(APPS).filter((a) => APPS[a] === sent[1]) : [];
+  if (sender.length) return sender;
+  const form = text(issue.body).match(/^### App\s*\n\s*([^\n\r]+)/m);
+  const named = form ? form[1].trim().toLowerCase() : "";
+  const found = Object.keys(APPS).filter((a) => APPS[a].toLowerCase() === named);
+  return found.length ? found : ["instagram"];
+}
+
+/** An issue as the look keeps it: every label, the title as GitHub has it. */
+function seen(issue, names) {
   return {
     number: issue.number,
-    title: plainTitle(issue.title).substring(0, 200),
-    labels: names.filter((n) => n !== "bug" && n !== "from the app"),
-    fromApp: names.indexOf("from the app") >= 0,
+    title: line(issue.title),
+    names: names,
+    apps: appsOf(issue, names),
     comments: issue.comments || 0,
     created: githubTime(issue.created_at),
     updated: githubTime(issue.updated_at),
     url: text(issue.html_url),
   };
+}
+
+/**
+ * An issue as the app gets it: its labels but the kind's, "from the app" and the apps'. With
+ * both kinds asked for, it says its app and kind too.
+ */
+function listed(entry, want) {
+  const all = want.kind === "all";
+  const kind = all ? entry.kind : want.kind;
+  const own = all ? kindLabels().concat("from the app") : [KINDS[kind].label, "from the app"];
+  const appLabels = Object.keys(APPS).map((a) => APPS[a].toLowerCase());
+  return Object.assign(all ? { app: want.app, kind: kind } : {}, {
+    number: entry.number,
+    title: plainTitle(entry.title, kind).substring(0, 200),
+    labels: entry.names.filter((n) => own.indexOf(n) < 0 && appLabels.indexOf(n.toLowerCase()) < 0),
+    fromApp: entry.names.indexOf("from the app") >= 0,
+    comments: entry.comments,
+    created: entry.created,
+    updated: entry.updated,
+    url: entry.url,
+  });
+}
+
+function kindLabels() {
+  return Object.keys(KINDS).map((k) => KINDS[k].label);
 }
 
 function labelNames(issue) {
@@ -846,23 +1000,14 @@ function labelNames(issue) {
 /** How long a change GitHub told us about is laid over the issues GitHub lists. */
 const NOTE_KEEP = 5 * 60 * 1000;
 
-/** The open list with the changes noted laid over it, counted again. Null if it can't be. */
-function withNotes(counts, notes) {
-  if (!counts || !counts.issues || counts.issues.length !== counts.all) return null;
-  let issues = counts.issues;
+/** The issues looked up with the changes noted laid over them, newest first. */
+function withNotes(issues, notes, kind) {
   for (const n of Object.keys(notes)) {
     issues = issues.filter((i) => i.number !== Number(n));
-    if (notes[n].entry) issues.push(notes[n].entry);
+    const entry = notes[n].entry;
+    if (entry && entry.names.indexOf(KINDS[kind].label) >= 0) issues.push(entry);
   }
-  if (issues.length > OPEN_LISTED) return null;
-  issues.sort((a, b) => b.number - a.number);
-  const out = { at: counts.at, all: issues.length, labels: {}, issues: issues };
-  for (const i of issues) {
-    for (const name of ["bug"].concat(i.fromApp ? ["from the app"] : [], i.labels)) {
-      out.labels[name] = (out.labels[name] || 0) + 1;
-    }
-  }
-  return out;
+  return issues.sort((a, b) => b.number - a.number);
 }
 
 function recentNotes(app) {
@@ -877,6 +1022,15 @@ function recentNotes(app) {
   return notes;
 }
 
+function cachedLook(app, kind) {
+  try {
+    return JSON.parse(app.store().get(openKey(kind)) || "null");
+  } catch (_) {
+    // Looked up again.
+    return null;
+  }
+}
+
 /**
  * Takes in what GitHub just said about an issue (made here, or from the webhook). GitHub's issue
  * list can lag a few seconds behind a new issue, and a look in that gap kept the issue out of
@@ -886,7 +1040,7 @@ function recentNotes(app) {
 function noteIssue(app, issue) {
   if (!issue || !(issue.number > 0)) return forgetOpen(app);
   const closed = issue.pull_request || text(issue.state) !== "open";
-  // Labels not given: it can't be told whether it's a bug, so GitHub is asked again.
+  // Labels not given: it can't be told what it is, so GitHub is asked again.
   if (!closed && !Array.isArray(issue.labels)) return forgetOpen(app);
   const names = labelNames(issue);
   const notes = recentNotes(app);
@@ -894,89 +1048,109 @@ function noteIssue(app, issue) {
   const updated = Date.parse(text(issue.updated_at)) || Date.now();
   const before = notes[issue.number];
   if (before && before.updated > updated) return;
-  notes[issue.number] = {
-    at: Date.now(),
-    updated: updated,
-    entry: !closed && names.indexOf("bug") >= 0 ? listed(issue, names) : null,
-  };
+  notes[issue.number] = { at: Date.now(), updated: updated, entry: closed ? null : seen(issue, names) };
   app.store().set("bugs:notes:" + repo(), JSON.stringify(notes));
-  const key = "bugs:open:" + repo();
-  let cached = null;
-  try {
-    cached = JSON.parse(app.store().get(key) || "null");
-  } catch (_) {
-    // Looked up again.
+  for (const kind of Object.keys(KINDS)) {
+    const cached = cachedLook(app, kind);
+    if (!cached) continue;
+    cached.issues = withNotes(cached.issues, notes, kind);
+    app.store().set(openKey(kind), JSON.stringify(cached));
   }
-  const counts = withNotes(cached, notes);
-  if (counts) app.store().set(key, JSON.stringify(counts));
-  else forgetOpen(app);
 }
 
-function openBugs(app) {
-  const key = "bugs:open:" + repo();
-  let cached = null;
-  try {
-    cached = JSON.parse(app.store().get(key) || "null");
-  } catch (_) {
-    // Counted again.
-  }
+/** The open issues of a kind, of every app: null when GitHub has never answered. */
+function openIssues(app, kind) {
+  const cached = cachedLook(app, kind);
   if (cached && Date.now() - cached.at < KNOWN_CACHE) return cached;
   try {
-    const counts = { at: Date.now(), all: 0, labels: {}, issues: [] };
-    // At most 500 open bugs: past that, the count says 500.
+    const at = Date.now();
+    const issues = [];
+    // At most 500 open issues: past that, the count stops there.
     for (let page = 1; page <= 5; page++) {
-      const res = github("GET", repoPath() + `/issues?state=open&labels=bug&per_page=100&page=${page}`);
+      const res = github("GET", repoPath() + `/issues?state=open&labels=${KINDS[kind].label}&per_page=100&page=${page}`);
       if (!ok(res) || !res.json) throw failure("Counting the issues", res);
       for (let i = 0; i < res.json.length; i++) {
         const issue = res.json[i];
-        if (issue.pull_request) continue;
-        counts.all++;
-        const names = labelNames(issue);
-        for (const name of names) counts.labels[name] = (counts.labels[name] || 0) + 1;
-        if (counts.issues.length < OPEN_LISTED) counts.issues.push(listed(issue, names));
+        if (!issue.pull_request) issues.push(seen(issue, labelNames(issue)));
       }
       if (res.json.length < 100) break;
     }
-    const noted = withNotes(counts, recentNotes(app)) || counts;
-    app.store().set(key, JSON.stringify(noted));
-    return noted;
+    const look = { at: at, issues: withNotes(issues, recentNotes(app), kind) };
+    app.store().set(openKey(kind), JSON.stringify(look));
+    return look;
   } catch (err) {
     app.logger().warn("Known issues couldn't be counted", "error", String(err));
     return cached;
   }
 }
 
-/** The open bugs on GitHub, with the patch's label if given. */
-function knownURL(patch) {
-  const labels = ["bug"].concat(patch && patch !== "bug" ? [patch] : []);
-  const q = "is:issue is:open " + labels.map((l) => "label:" + (/[\s,]/.test(l) ? `"${l.replace(/"/g, "")}"` : l)).join(" ");
-  return `https://github.com/${repo()}/issues?q=` + encodeURIComponent(q);
-}
-
-/** GET /api/community/bugs/known?patch=P: the open bug issues (with the patch's label), counted. */
-function known(e) {
-  const patch = labelName(e.request.url.query().get("patch"));
-  const labels = ["bug"].concat(patch && patch !== "bug" ? [patch] : []);
-  const url = knownURL(patch);
-  const counts = openBugs(e.app);
-  if (!counts) return e.json(502, { status: 502, message: "GitHub didn't answer. Try again in a bit.", data: {} });
-  return e.json(200, { open: labels.length > 1 ? counts.labels[patch] || 0 : counts.all, url: url });
+/**
+ * The open issues asked for: the app's, of the kind or both, with the patch's label if given,
+ * newest first. Null when GitHub didn't answer.
+ */
+function openFor(app, want, patch) {
+  const found = {};
+  // Bugs first: an issue with both labels counts once, as a bug.
+  for (const kind of want.kind === "all" ? Object.keys(KINDS) : [want.kind]) {
+    const look = openIssues(app, kind);
+    if (!look) return null;
+    for (const i of look.issues) if (!found[i.number]) found[i.number] = Object.assign({ kind: kind }, i);
+  }
+  return Object.keys(found).map((n) => found[n])
+    .filter((i) => i.apps.indexOf(want.app) >= 0)
+    .filter((i) => !patch || kindLabels().indexOf(patch) >= 0 || i.names.indexOf(patch) >= 0)
+    .sort((a, b) => b.number - a.number);
 }
 
 /**
- * GET /api/community/bugs/open?patch=P: the open bug issues themselves (with the patch's label),
- * newest first, from the same look at GitHub as the count. Public on GitHub already.
+ * The same on GitHub. Instagram's issues from before have no app label, so its search doesn't
+ * ask for one.
+ */
+function knownURL(want, patch) {
+  // A comma is "either" in GitHub's search.
+  const kinds = want.kind === "all" ? kindLabels().join(",") : KINDS[want.kind].label;
+  const labels = (want.app === "instagram" ? [] : [APPS[want.app]])
+    .concat(patch && kindLabels().indexOf(patch) < 0 ? [patch] : []);
+  const q = `is:issue is:open label:${kinds}` +
+    labels.map((l) => " label:" + (/[\s,]/.test(l) ? `"${l.replace(/"/g, "")}"` : l)).join("");
+  return `https://github.com/${repo()}/issues?q=` + encodeURIComponent(q);
+}
+
+/** What this server takes: kinds of report, apps reports come from, apps with themes. */
+function takes() {
+  return {
+    kinds: Object.keys(KINDS),
+    apps: Object.keys(APPS),
+    themes: Object.keys(require(`${__hooks}/buildcode.js`).FORMATS),
+  };
+}
+
+const NO_ANSWER = { status: 502, message: "GitHub didn't answer. Try again in a bit.", data: {} };
+
+/** GET /api/community/bugs/known?patch=P&app=A&kind=K: the open issues, counted. */
+function known(e) {
+  const want = wanted(e);
+  const patch = labelName(e.request.url.query().get("patch"));
+  const issues = openFor(e.app, want, patch);
+  if (!issues) return e.json(502, NO_ANSWER);
+  return e.json(200, { open: issues.length, url: knownURL(want, patch) });
+}
+
+/**
+ * GET /api/community/bugs/open?patch=P&app=A&kind=K: the open issues themselves, newest first,
+ * from the same look at GitHub as the count. Public on GitHub already. "kinds", "apps" and
+ * "themes" tell the app what this server takes: an older one sends none of them.
  */
 function openList(e) {
+  const want = wanted(e);
   const patch = labelName(e.request.url.query().get("patch"));
-  const counts = openBugs(e.app);
-  if (!counts) return e.json(502, { status: 502, message: "GitHub didn't answer. Try again in a bit.", data: {} });
-  const issues = (counts.issues || []).filter((i) => !patch || patch === "bug" || i.labels.indexOf(patch) >= 0);
-  return e.json(200, {
-    total: patch && patch !== "bug" ? counts.labels[patch] || 0 : counts.all,
-    items: issues,
-    url: knownURL(patch),
-  });
+  const issues = openFor(e.app, want, patch);
+  if (!issues) return e.json(502, NO_ANSWER);
+  return e.json(200, Object.assign({
+    total: issues.length,
+    items: issues.slice(0, OPEN_LISTED).map((i) => listed(i, want)),
+    url: knownURL(want, patch),
+  }, takes()));
 }
 
 // -------------------------------------------------------------------
@@ -1006,7 +1180,7 @@ function onIssue(app, p) {
       record.set("closed", "");
       record.set("close_reason", "");
     } else if (p.action === "edited") {
-      const title = plainTitle(issue.title).substring(0, 120);
+      const title = plainTitle(issue.title, kindOf(record)).substring(0, 120);
       if (title.length < 1 || title === record.getString("title")) continue;
       record.set("title", title);
     } else if (p.action === "deleted") {
@@ -1162,7 +1336,7 @@ function blankIssues(app, numbers) {
 }
 
 module.exports = {
-  ISSUE_PREFIX,
+  KINDS, kindOf, appOf, takes,
   create, list, view, remove, known, openList, webhook, prepareUpdate, afterUpdate, retry, cleanup, issuesOf,
   blankIssues, issueBody, labelsOf, reportJSON, publish, iso, imageType,
 };
