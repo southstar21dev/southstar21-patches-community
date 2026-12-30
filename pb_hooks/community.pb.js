@@ -64,7 +64,10 @@ routerAdd("GET", "/api/community/top", (e) => require(`${__hooks}/community.js`)
 
 routerAdd("POST", "/api/community/themes/{id}/report", (e) => require(`${__hooks}/community.js`).report(e));
 
-cronAdd("theme-of-the-month", "10 0 1 * *", () => require(`${__hooks}/community.js`).pickThemeOfTheMonth($app));
+cronAdd("theme-of-the-month", "10 0 1 * *", () => {
+  require(`${__hooks}/community.js`).pickThemeOfTheMonth($app);
+  require(`${__hooks}/status.js`).note($app, "theme-of-the-month");
+});
 
 routerAdd("GET", "/api/community/creators", (e) => require(`${__hooks}/community.js`).creators(e));
 
@@ -83,11 +86,21 @@ routerAdd("GET", "/api/community/bugs/{id}", (e) => require(`${__hooks}/bugs.js`
 
 routerAdd("DELETE", "/api/community/bugs/{id}", (e) => require(`${__hooks}/bugs.js`).remove(e));
 
-routerAdd("POST", "/api/community/github/webhook", (e) => require(`${__hooks}/bugs.js`).webhook(e));
+routerAdd("POST", "/api/community/github/webhook", (e) => {
+  // A wrong signature throws, so only GitHub's own calls are noted.
+  require(`${__hooks}/bugs.js`).webhook(e);
+  require(`${__hooks}/status.js`).note(e.app, "webhook");
+});
 
-cronAdd("bug-publish", "*/5 * * * *", () => require(`${__hooks}/bugs.js`).retry($app));
+cronAdd("bug-publish", "*/5 * * * *", () => {
+  require(`${__hooks}/bugs.js`).retry($app);
+  require(`${__hooks}/status.js`).note($app, "bug-publish");
+});
 
-cronAdd("bug-cleanup", "40 3 * * *", () => require(`${__hooks}/bugs.js`).cleanup($app));
+cronAdd("bug-cleanup", "40 3 * * *", () => {
+  require(`${__hooks}/bugs.js`).cleanup($app);
+  require(`${__hooks}/status.js`).note($app, "bug-cleanup");
+});
 
 // Reviewing from my issue tracker app: see review.js.
 
@@ -116,3 +129,7 @@ routerAdd("POST", "/api/community/review/health", (e) => require(`${__hooks}/hea
 routerAdd("POST", "/api/community/review/health/{id}", (e) => require(`${__hooks}/health.js`).update(e));
 
 routerAdd("DELETE", "/api/community/review/health/{id}", (e) => require(`${__hooks}/health.js`).remove(e));
+
+// How the server is doing, read by my tracker on this Mac: see status.js.
+
+routerAdd("GET", "/api/community/review/status", (e) => require(`${__hooks}/status.js`).status(e));
