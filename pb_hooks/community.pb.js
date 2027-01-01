@@ -9,6 +9,14 @@ onBootstrap((e) => {
   require(`${__hooks}/setup.js`).apply(e.app);
 });
 
+// Signing in: a page asks before the app gets the code, see signin.js. Hiding the code comes right
+// after PocketBase's request log starts (-1040), so the log and the limits never see it.
+routerUse(new Middleware((e) => {
+  require(`${__hooks}/signin.js`).hide(e);
+  return e.next();
+}, -1035));
+routerUse(new Middleware((e) => require(`${__hooks}/signin.js`).handle(e)));
+
 onRecordCreate((e) => {
   require(`${__hooks}/community.js`).prepareUser(e.record);
   e.next();
