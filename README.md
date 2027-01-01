@@ -10,6 +10,10 @@ A theme is a glass bar look as its build code, and the code says whose it is: `S
 
 `POST /api/community/bugs` takes `app` (`instagram`, `youtubemusic`, `reddit`, `x`, `youtube` or `pinterest`; `instagram` when left out) and `kind` (`bug` or `suggestion`; `bug` when left out). A suggestion needn't name a patch, and keeps no phone details beyond the app's and the patches' version. The lists (`GET /api/community/bugs`, `/bugs/open`, `/bugs/known`) take `?app=` and `&kind=` (`all` too), and show Instagram's bugs without them.
 
+## Status
+
+`GET /api/community/review/status`, with the review key in `X-Review-Key`, says how the server is doing: how much waits for review, reports stuck on their way to GitHub, the last webhook and the last run of each scheduled job, database and disk size, and the themes people reported with their reasons. It only reads, and names no accounts or installs.
+
 ## Tests
 
 ```sh
