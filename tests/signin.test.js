@@ -18,7 +18,7 @@ const PORT = 22000 + Math.floor(Math.random() * 900);
 const URL_ = `http://127.0.0.1:${PORT}`;
 const BACK = URL_ + "/api/oauth2-redirect";
 
-let server, dir, provider, providerURL;
+let server, dir, provider, providerURL, admin;
 const codes = {};
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -128,6 +128,7 @@ test.before(async () => {
   await startProvider();
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "community-signin-"));
   const env = Object.assign({}, process.env, {
+    DASHBOARD: "on",
     APP_URL: URL_, RATE_LIMITS: "off", GITHUB_CLIENT_ID: "test", GITHUB_CLIENT_SECRET: "test-secret",
   });
   const args = [`--dir=${path.join(dir, "pb_data")}`, `--hooksDir=${path.join(ROOT, "pb_hooks")}`,
@@ -143,7 +144,7 @@ test.before(async () => {
       await sleep(100);
     }
   }
-  const admin = (await api("POST", "/api/collections/_superusers/auth-with-password",
+  admin = (await api("POST", "/api/collections/_superusers/auth-with-password",
     { body: { identity: "admin@example.com", password: "admin-password-1" } })).json.token;
   const users = (await api("GET", "/api/collections/users", { token: admin })).json;
   users.oauth2.providers = [{ name: "github", clientId: "test", clientSecret: "test-secret",
@@ -174,6 +175,18 @@ test("signing in as the apps do: one tap on Continue, then the code arrives as b
   assert.ok(auth.json.token);
   assert.strictEqual(auth.json.meta.isNew, true);
   app.close();
+
+  // Renewed as the app does when it opens, for 180 days; signing in again starts over.
+  const renew = () => api("POST", "/api/collections/users/auth-refresh", { token: auth.json.token });
+  const since = async (body) => (await api("PATCH", `/api/collections/users/records/${auth.json.record.id}`, { token: admin, body })).json.signed_in;
+  assert.strictEqual((await renew()).status, 200);
+  assert.ok(Date.now() - Date.parse(await since({})) < 60000);
+  assert.strictEqual((await renew()).json.record.signed_in, undefined, "not in the answers");
+  await since({ signed_in: new Date(Date.now() - 181 * 24 * 3600 * 1000).toISOString().replace("T", " ") });
+  assert.strictEqual((await renew()).status, 401);
+  await since({ signed_in: "" });
+  assert.strictEqual((await renew()).status, 200, "an account from before counts from now");
+  assert.ok(await since({}));
 });
 
 test("someone else's sign-in link: opening it gives them nothing", async () => {

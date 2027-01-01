@@ -39,14 +39,38 @@ function requireKey(e) {
   if (!given || !$security.equal(given, key)) throw new UnauthorizedError("That review key isn't right.");
 }
 
+/** Days a preview link works. The queue makes new ones each time. */
+const LINK_DAYS = 7;
+
+/** What [until] (8 hex digits, a time in seconds) and [what] are signed with. */
+function seal(what, until) {
+  return until + $security.hs256(what + ":" + until, reviewKey()).substring(0, 24);
+}
+
 /** The preview link's signature: only the key's holder can make one, and nothing is stored. */
 function signature(id) {
-  return $security.hs256("review:" + id, reviewKey()).substring(0, 32);
+  return sign("review:" + id);
 }
 
 /** A bug report's links' signature: never the same as a theme's with the same id. */
 function bugSignature(id) {
-  return $security.hs256("review-bug:" + id, reviewKey()).substring(0, 32);
+  return sign("review-bug:" + id);
+}
+
+function sign(what) {
+  return seal(what, Math.floor(Date.now() / 1000 + LINK_DAYS * 86400).toString(16).padStart(8, "0"));
+}
+
+/** Whether [sig] is one of ours for [what], and still good. */
+function signed(what, sig) {
+  if (!reviewKey() || !/^[0-9a-f]{32}$/.test(sig || "")) return false;
+  const until = sig.substring(0, 8);
+  return $security.equal(sig, seal(what, until)) && parseInt(until, 16) * 1000 > Date.now();
+}
+
+/** What was decided, in the log: never by name, title or text. */
+function logged(app, kind, id, decision) {
+  app.logger().info("Reviewed", "kind", kind, "id", id, "decision", decision);
 }
 
 function siteURL(app) {
@@ -136,6 +160,7 @@ function decide(e) {
     theme.set("status", "pending");
     theme.set("note", "");
     e.app.save(theme);
+    logged(e.app, "theme", theme.id, decision);
     return e.json(200, { decision: "pending", message: `“${name}” is waiting for review again.` });
   }
   if (status !== "pending") return e.json(409, { status: 409, message: `It was ${status} already.`, data: {} });
@@ -143,6 +168,7 @@ function decide(e) {
   theme.set("status", decision === "approve" ? "approved" : "rejected");
   theme.set("note", decision === "approve" ? "" : note);
   e.app.save(theme);
+  logged(e.app, "theme", theme.id, decision);
   return e.json(200, {
     decision: decision === "approve" ? "approved" : "rejected",
     message: decision === "approve"
@@ -163,9 +189,9 @@ function previewPage(e) {
   // Decided since: an approved theme has its public page.
   if (theme && theme.getString("status") === "approved") return e.redirect(302, "/t/" + id);
   const sig = e.request.url.query().get("sig");
-  const valid = !!(theme && reviewKey() && sig && $security.equal(sig, signature(id)));
-  if (!valid) return e.html(404, $template.loadFiles(`${__hooks}/views/missing.html`).render({}));
-  return e.html(200, require(`${__hooks}/community.js`).renderTheme(e.app, theme, true));
+  const valid = !!theme && signed("review:" + id, sig);
+  if (!valid) return require(`${__hooks}/community.js`).missing(e);
+  return require(`${__hooks}/community.js`).themeHTML(e, theme, true);
 }
 
 /**
@@ -225,7 +251,7 @@ function bugQueue(e) {
 function signedReport(e) {
   const id = e.request.pathValue("id");
   const sig = e.request.url.query().get("sig");
-  if (!reviewKey() || !sig || !$security.equal(sig, bugSignature(id))) return null;
+  if (!signed("review-bug:" + id, sig)) return null;
   try {
     return e.app.findRecordById("bug_reports", id);
   } catch (_) {
@@ -243,12 +269,13 @@ function escapeHTML(v) {
  */
 function bugPreview(e) {
   const report = signedReport(e);
-  if (!report) return e.html(404, $template.loadFiles(`${__hooks}/views/missing.html`).render({}));
+  if (!report) return require(`${__hooks}/community.js`).missing(e);
   const url = report.getString("url");
   if (url) return e.redirect(302, url);
   const bugs = require(`${__hooks}/bugs.js`);
   const count = report.getStringSlice("shots").length;
-  const sig = bugSignature(report.id);
+  // The link it was opened with, so its pictures end with it.
+  const sig = e.request.url.query().get("sig");
   let shots = "";
   for (let n = 1; n <= count; n++) {
     const src = `/review/bug/${report.id}/shot/${n}?sig=${sig}`;
@@ -277,6 +304,8 @@ function bugPreview(e) {
 ${shots ? `<div class="shots">${shots}</div>` : ""}
 <pre>${escapeHTML(bugs.issueBody(report, count ? (count === 1 ? "1 screenshot" : `${count} screenshots`) : ""))}</pre>
 </main></body></html>`;
+  e.response.header().set("Content-Security-Policy",
+    "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
   return e.html(200, html);
 }
 
@@ -328,6 +357,7 @@ function bugDecide(e) {
     if (report.getInt("issue") > 0) return e.json(409, { status: 409, message: "It's on GitHub already.", data: {} });
     report.set("state", "checking");
     e.app.save(report);
+    logged(e.app, "bug", report.id, decision);
     return e.json(200, { decision: "pending", message: `“${title}” is waiting for review again.` });
   }
   if (state !== "checking") {
@@ -336,12 +366,19 @@ function bugDecide(e) {
   if (decision === "reject") {
     report.set("state", "rejected");
     e.app.save(report);
+    logged(e.app, "bug", report.id, decision);
     return e.json(200, { decision: "rejected", message: `“${title}” was turned down. It stays private.` });
   }
   report.set("state", "approved");
   // Saving it sends it to GitHub (the hook in community.pb.js).
   e.app.save(report);
-  const after = e.app.findRecordById("bug_reports", report.id);
+  logged(e.app, "bug", report.id, decision);
+  let after = null;
+  try {
+    after = e.app.findRecordById("bug_reports", report.id);
+  } catch (_) {
+    throw new NotFoundError("This report is gone: its sender deleted it on its way to GitHub.");
+  }
   const issue = after.getInt("issue");
   let message = `“${title}” is on GitHub now as #${issue}.`;
   if (!issue) {

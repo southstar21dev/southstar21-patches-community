@@ -5,9 +5,19 @@
 // happens here is in community.js.
 
 onBootstrap((e) => {
+  const setup = require(`${__hooks}/setup.js`);
+  // Before anything opens: with these settings wrong, the server stays off.
+  setup.check();
   e.next();
-  require(`${__hooks}/setup.js`).apply(e.app);
+  setup.apply(e.app);
 });
+
+// Every request: see guard.js. The numbers place each step among PocketBase's own: its request log
+// starts at -1040, it knows who's signed in from -1020, and its limits count at -1000.
+routerUse(new Middleware((e) => require(`${__hooks}/guard.js`).around(e), -1038));
+routerUse(new Middleware((e) => require(`${__hooks}/guard.js`).door(e), -1005));
+routerUse(new Middleware((e) => require(`${__hooks}/sessions.js`).check(e), -995));
+routerUse(new Middleware((e) => require(`${__hooks}/guard.js`).size(e), -990));
 
 // Signing in: a page asks before the app gets the code, see signin.js. Hiding the code comes right
 // after PocketBase's request log starts (-1040), so the log and the limits never see it.
@@ -19,6 +29,17 @@ routerUse(new Middleware((e) => require(`${__hooks}/signin.js`).handle(e)));
 
 onRecordCreate((e) => {
   require(`${__hooks}/community.js`).prepareUser(e.record);
+  e.next();
+}, "users");
+
+onRecordUpdateRequest((e) => {
+  require(`${__hooks}/community.js`).checkHandle(e);
+  e.next();
+}, "users");
+
+// What others see of an account: its handle, avatar and when it joined.
+onRecordEnrich((e) => {
+  if (!e.requestInfo || !e.requestInfo.hasSuperuserAuth()) e.record.hide("verified", "emailVisibility", "updated");
   e.next();
 }, "users");
 
@@ -47,10 +68,13 @@ onRecordAfterDeleteSuccess((e) => {
   e.next();
 }, "ratings");
 
-// Deleting an account takes its bug reports with it (cascade), and blanks their issues.
+// Deleting an account takes its bug reports with it (cascade), and blanks their issues. The issues
+// are listed first, so none is forgotten when GitHub is down; the header says how many there are.
 onRecordDeleteRequest((e) => {
   const bugs = require(`${__hooks}/bugs.js`);
   const issues = bugs.issuesOf(e.app, e.record.id);
+  for (const n of issues) bugs.removeLater(e.app, n);
+  if (issues.length) e.requestEvent.response.header().set("X-Issues-To-Blank", String(issues.length));
   e.next();
   bugs.blankIssues(e.app, issues);
 }, "users");
@@ -99,6 +123,19 @@ routerAdd("POST", "/api/community/github/webhook", (e) => {
   require(`${__hooks}/bugs.js`).webhook(e);
   require(`${__hooks}/status.js`).note(e.app, "webhook");
 });
+
+// Signing out, and how long a sign-in lasts: see sessions.js.
+
+routerAdd("POST", "/api/community/signout", (e) => require(`${__hooks}/sessions.js`).signOut(e));
+
+onRecordAuthWithOAuth2Request((e) => {
+  e.next();
+  if (e.record) require(`${__hooks}/sessions.js`).started(e.app, e.record.id);
+}, "users");
+
+onRecordAuthRefreshRequest((e) => require(`${__hooks}/sessions.js`).renew(e), "users");
+
+cronAdd("sessions-cleanup", "50 3 * * *", () => require(`${__hooks}/sessions.js`).cleanup($app));
 
 cronAdd("bug-publish", "*/5 * * * *", () => {
   require(`${__hooks}/bugs.js`).retry($app);

@@ -14,7 +14,8 @@
 //                                             to 4 "shot" images
 // GET    /api/community/bugs                  your reports, newest first
 // GET    /api/community/bugs/{id}             one of them
-// DELETE /api/community/bugs/{id}             delete it; its issue is blanked and closed
+// DELETE /api/community/bugs/{id}             delete it; its issue is blanked and closed, and tried
+//                                             again until GitHub takes it (issue_removals)
 //
 // The last three take the install's id in the X-Install header, so it stays out of the request
 // logs (they keep the URL). Apps from before ask with ?install=X, which still works.
@@ -35,6 +36,9 @@ const OPEN_LISTED = 100;
 const MAX_SHOT_BYTES = 10 * 1024 * 1024;
 // Reports an install can send a day: BUG_RATE_PER_DAY, or 3.
 const RATE_PER_DAY = Math.max(1, parseInt($os.getenv("BUG_RATE_PER_DAY"), 10) || 3);
+/** Reports waiting for my OK at once, and how many of them may have screenshots (40 MB each at most). */
+const MAX_WAITING = 1000;
+const MAX_WAITING_WITH_SHOTS = 100;
 const DAY = 24 * 3600 * 1000;
 /** Days a report stays on the server after its issue is closed. */
 const KEEP_DAYS = 30;
@@ -42,6 +46,7 @@ const KNOWN_CACHE = 10 * 60 * 1000;
 const MAX_REPLIES = 300;
 const UA = "southstar21-patches-community";
 const REMOVED = "Removed by the reporter.";
+const REMOVED_TITLE = "Removed by the reporter";
 const OTHER_SETS = ["Piko", "HushGram", "Morphe Patches"];
 /** The apps reports come from: what they send, and their label on GitHub. */
 const APPS = {
@@ -143,13 +148,16 @@ function plural(n, one, many) {
 }
 
 /**
- * What someone wrote, made safe to post: an @name becomes code, so GitHub doesn't notify that
- * person, and HTML can't open or close the folded sections.
+ * What someone wrote, made safe to post: a space nobody sees after the @ of an @name, so GitHub
+ * doesn't notify that person (code marks don't do it: a stray ` in the text turns them around), the
+ * same in "owner/repo#1", which would show up in that other repo, and HTML can't open or close the
+ * folded sections.
  */
 function quiet(v) {
   return text(v)
     .replace(/</g, "&lt;")
-    .replace(/(^|[^\w`])@([A-Za-z0-9][A-Za-z0-9-]*)/g, "$1`@$2`");
+    .replace(/(^|[^\w])@(?=[A-Za-z0-9])/g, "$1@\u200b")
+    .replace(/([\w.-]+\/[\w.-]+)#(?=\d)/g, (all, other) => (other.toLowerCase() === repo().toLowerCase() ? all : other + "#\u200b"));
 }
 
 /** A table cell: one line, with the table's own characters escaped. */
@@ -173,7 +181,7 @@ function jsonOf(record, field, fallback) {
 // GitHub
 
 /** A request to GitHub's API: the response, or a throw when GitHub can't be reached. */
-function github(method, path, body) {
+function github(method, path, body, timeout) {
   const headers = {
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
@@ -186,7 +194,7 @@ function github(method, path, body) {
     method: method,
     headers: headers,
     body: body === undefined ? "" : JSON.stringify(body),
-    timeout: 30,
+    timeout: timeout || 30,
   });
 }
 
@@ -357,7 +365,7 @@ function issueBody(record, shots) {
     const device = [phone.model, phone.android].filter((s) => !!s).join(", ");
     if (device) rows.push(device);
     // GitHub shows each line of an issue on its own line.
-    if (rows.length) parts.push("### Phone\n\n" + rows.join("\n"));
+    if (rows.length) parts.push("### Phone\n\n" + rows.map(quiet).join("\n"));
   }
 
   const patch = quiet(record.getString("patch"));
@@ -370,7 +378,7 @@ function issueBody(record, shots) {
     parts.push("### Other patches\n\n" + (details.patches.length ? details.patches.map(quiet).join(", ") : "None"));
   }
 
-  const others = details.others || [];
+  const others = (details.others || []).map((o) => Object.assign({}, o, { name: quiet(o.name) }));
   if (others.length) {
     const sent = others.filter((o) => o.sent);
     const unsent = others.filter((o) => !o.sent);
@@ -477,6 +485,8 @@ function publish(app, id) {
         : "Screenshots couldn't be attached.");
     }
 
+    // Deleted while its screenshots went out: nothing of it goes public.
+    if (!stillThere(app, id)) return false;
     const res = github("POST", repoPath() + "/issues", {
       title: KINDS[kindOf(record)].prefix + record.getString("title"),
       body: issueBody(record, shots),
@@ -492,8 +502,16 @@ function publish(app, id) {
     record.set("error", "");
     // The issue has them now: the server's copies go.
     record.set("shots", []);
-    app.save(record);
-    return true;
+    try {
+      app.save(record);
+    } finally {
+      // Deleted while GitHub made the issue: the issue goes the same way.
+      if (!stillThere(app, id)) {
+        removeLater(app, res.json.number);
+        blankIssue(app, res.json.number);
+      }
+    }
+    return stillThere(app, id);
   } catch (err) {
     // Written straight to the table: saving the record would run the hooks, and publish again.
     app.db().newQuery("UPDATE bug_reports SET error = {:e} WHERE id = {:id}")
@@ -505,18 +523,44 @@ function publish(app, id) {
   }
 }
 
-/** Replaces a deleted report's issue with a line saying so, and closes it. */
+function stillThere(app, id) {
+  return app.countRecords("bug_reports", $dbx.hashExp({ id: id })) > 0;
+}
+
+/** Puts an issue on the list of the ones to blank. It stays there until GitHub says it's done. */
+function removeLater(app, number) {
+  if (!(number > 0) || app.countRecords("issue_removals", $dbx.hashExp({ issue: number }))) return;
+  const row = new Record(app.findCollectionByNameOrId("issue_removals"));
+  row.set("issue", number);
+  row.set("tries", 0);
+  app.save(row);
+}
+
+/**
+ * Replaces a deleted report's issue, title and text, with a line saying so, and closes it. Returns
+ * whether GitHub took it; if not, it stays on the list for the cron.
+ */
 function blankIssue(app, number) {
-  if (!token() || !(number > 0)) return;
+  if (!token()) return false;
+  let error = "";
   try {
     const res = github("PATCH", repoPath() + "/issues/" + number,
-      { body: REMOVED, state: "closed", state_reason: "not_planned" });
-    if (!ok(res)) app.logger().error("A deleted report's issue couldn't be blanked", "issue", number, "status", res.statusCode);
-    if (ok(res) && res.json) noteIssue(app, res.json);
-    else forgetOpen(app);
+      { title: REMOVED_TITLE, body: REMOVED, state: "closed", state_reason: "not_planned" }, 8);
+    // 404 and 410: the issue itself was deleted.
+    if (ok(res) || res.statusCode === 404 || res.statusCode === 410) {
+      app.db().newQuery("DELETE FROM issue_removals WHERE issue = {:n}").bind({ n: number }).execute();
+      if (ok(res) && res.json) noteIssue(app, res.json);
+      else forgetOpen(app);
+      return true;
+    }
+    error = "GitHub answered " + res.statusCode;
   } catch (err) {
-    app.logger().error("A deleted report's issue couldn't be blanked", "issue", number, "error", String(err));
+    error = String(err && err.message ? err.message : err);
   }
+  app.db().newQuery("UPDATE issue_removals SET tries = tries + 1, error = {:e}, updated = {:now} WHERE issue = {:n}")
+    .bind({ e: error.substring(0, 300), now: dbTime(Date.now()), n: number }).execute();
+  app.logger().error("A deleted report's issue couldn't be blanked yet", "issue", number, "error", error);
+  return false;
 }
 
 // -------------------------------------------------------------------
@@ -806,6 +850,20 @@ function takeTurn(app, hash) {
   if (!allowed) throw new TooManyRequestsError(`You've sent ${RATE_PER_DAY} reports today. Try again tomorrow.`);
 }
 
+/** Undoes the last takeTurn. */
+function giveBack(app, hash) {
+  app.store().setFunc("bugs:sent:" + hash, (old) => JSON.stringify(JSON.parse(old || "[]").slice(0, -1)));
+}
+
+/** Reports waiting for my OK have an end too, so nobody can fill the disk with them. */
+function room(app, shots) {
+  const full = (more, most) => app.countRecords("bug_reports", $dbx.exp("state = 'checking'" + more)) >= most;
+  if (full("", MAX_WAITING)) throw new TooManyRequestsError("A lot of reports are waiting right now. Try again tomorrow.");
+  if (shots && full(" AND shots != '[]' AND shots != ''", MAX_WAITING_WITH_SHOTS)) {
+    throw new TooManyRequestsError("A lot of screenshots are waiting right now. Send it without them, or try again tomorrow.");
+  }
+}
+
 /** POST /api/community/bugs */
 function create(e) {
   const community = require(`${__hooks}/community.js`);
@@ -813,13 +871,22 @@ function create(e) {
   const install = text(data.install || e.request.url.query().get("install"));
   community.checkInstall(install);
   const draft = readDraft(data);
-  const shots = readShots(e);
-  const hash = community.installHash(install);
+  const sent = readShots(e);
+  const hash = require(`${__hooks}/installs.js`).hash(install, "bug_reports");
+  room(e.app, sent.length);
   takeTurn(e.app, hash);
+  let shots = [];
+  try {
+    shots = require(`${__hooks}/pictures.js`).redraw(e.app, sent);
+  } catch (err) {
+    // Nothing was sent, so it doesn't count.
+    giveBack(e.app, hash);
+    throw err;
+  }
 
   const user = userOf(e);
   const record = new Record(e.app.findCollectionByNameOrId("bug_reports"));
-  record.set("install", hash);
+  require(`${__hooks}/installs.js`).put(record, install, "bug_reports");
   if (user) record.set("user", user.id);
   record.set("app", draft.app);
   record.set("kind", draft.kind);
@@ -856,7 +923,7 @@ function asker(e) {
   let hash = "";
   if (install || !user) {
     community.checkInstall(install);
-    hash = community.installHash(install);
+    hash = require(`${__hooks}/installs.js`).hash(install, "bug_reports");
   }
   return { hash: hash, user: user };
 }
@@ -914,13 +981,26 @@ function view(e) {
   return e.json(200, reportJSON(ownReport(e)));
 }
 
-/** DELETE /api/community/bugs/{id} (X-Install): the record goes at once, the issue is blanked. */
+/**
+ * DELETE /api/community/bugs/{id} (X-Install): the record goes at once, the issue is blanked. When
+ * GitHub doesn't take that right away, the answer says so, and it's tried again until it does.
+ */
 function remove(e) {
   const record = ownReport(e);
-  const issue = record.getInt("issue");
-  e.app.delete(record);
-  blankIssue(e.app, issue);
-  return e.noContent(204);
+  let issue = 0;
+  e.app.runInTransaction((tx) => {
+    // Read again: it may have gone to GitHub since.
+    const now = tx.findRecordById("bug_reports", record.id);
+    issue = now.getInt("issue");
+    removeLater(tx, issue);
+    tx.delete(now);
+  });
+  if (!issue || blankIssue(e.app, issue)) return e.noContent(204);
+  return e.json(200, {
+    deleted: true,
+    waiting: 1,
+    message: "It's deleted here. GitHub hasn't taken its text down yet: that's tried again every 5 minutes.",
+  });
 }
 
 // -------------------------------------------------------------------
@@ -1299,9 +1379,12 @@ function afterUpdate(app, record) {
   if (record.getString("state") === "approved" && record.getInt("issue") === 0) publish(app, record.id);
 }
 
-/** Every few minutes: approved reports GitHub didn't take the first time. */
+/** Every few minutes: deleted reports' issues still to blank, and approved reports GitHub didn't take. */
 function retry(app) {
   if (!token()) return;
+  for (const row of app.findRecordsByFilter("issue_removals", "id != ''", "tries,created", 20, 0)) {
+    blankIssue(app, row.getInt("issue"));
+  }
   const waiting = app.findRecordsByFilter("bug_reports", "state = 'approved' && issue = 0", "created", 10, 0);
   for (const record of waiting) publish(app, record.id);
 }
@@ -1331,12 +1414,14 @@ function issuesOf(app, userId) {
     .map((r) => r.getInt("issue"));
 }
 
+/** Blanks as many as fit in a few seconds, so the app isn't kept waiting; the cron does the rest. */
 function blankIssues(app, numbers) {
-  for (const n of numbers) blankIssue(app, n);
+  const until = Date.now() + 5000;
+  for (const n of numbers) if (Date.now() < until) blankIssue(app, n);
 }
 
 module.exports = {
   KINDS, kindOf, appOf, takes,
-  create, list, view, remove, known, openList, webhook, prepareUpdate, afterUpdate, retry, cleanup, issuesOf,
-  blankIssues, issueBody, labelsOf, reportJSON, publish, iso, imageType,
+  create, list, view, remove, known, openList, webhook, prepareUpdate, afterUpdate, retry, cleanup, issuesOf, removeLater,
+  blankIssues, userOf, issueBody, labelsOf, reportJSON, publish, iso, imageType,
 };

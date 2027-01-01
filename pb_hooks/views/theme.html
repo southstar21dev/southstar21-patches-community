@@ -102,7 +102,7 @@
   </div>
   {{end}}
 </main>
-<script>
+<script nonce="{{.nonce}}">
   const theme = {{.app}};
   const open = document.getElementById("open");
   if (!open) {
