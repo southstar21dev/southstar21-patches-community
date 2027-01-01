@@ -15,6 +15,8 @@
 //                                           /api/community/github/webhook (left out: no webhook)
 //   GITHUB_BOT_LOGIN                        the bot account's login: its comments aren't shown
 //                                           as replies in the app (GitHub's own bots never are)
+//   DASHBOARD=on, ORIGIN_KEY                who gets in: see guard.js
+//   HASH_KEY                                see installs.js
 //   BUG_REVIEW=off                          bug reports go to GitHub without my OK first
 //   BUG_RATE_PER_DAY=3                      bug reports one install can send a day
 //   GITHUB_API_URL, GITHUB_UPLOADS_URL      for the tests only (a stand-in GitHub)
@@ -22,6 +24,32 @@
 
 function env(key) {
   return ($os.getenv(key) || "").trim();
+}
+
+/**
+ * Stops the server from starting with settings that would leave it open: it's better off than on
+ * without its limits, or sending its GitHub token somewhere else.
+ */
+function check() {
+  const url = env("APP_URL");
+  const here = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(url);
+  const no = (why) => {
+    throw new Error("Not starting: " + why);
+  };
+  if (!here && !/^https:\/\/[^/]+\/?$/.test(url)) no("APP_URL has to be the server's https address.");
+  if (!here && env("RATE_LIMITS")) no("RATE_LIMITS is for the tests only.");
+  if (!here && (env("GITHUB_API_URL") || env("GITHUB_UPLOADS_URL"))) no("GITHUB_API_URL and GITHUB_UPLOADS_URL are for the tests only.");
+  for (const name of ["ORIGIN_KEY", "HASH_KEY"]) {
+    if (env(name) && env(name).length < 32) no(name + " needs at least 32 characters.");
+  }
+}
+
+/** Settings that work, but could be better: in the log at every start. */
+function advise(app) {
+  const weak = (name, least) => env(name) && env(name).length < least;
+  if (!env("ORIGIN_KEY")) app.logger().warn("ORIGIN_KEY isn't set: requests that go around Cloudflare aren't turned away here");
+  if (weak("REVIEW_KEY", 32)) app.logger().error("REVIEW_KEY is shorter than 32 characters: reviewing from outside is off");
+  if (weak("GITHUB_WEBHOOK_SECRET", 24)) app.logger().error("GITHUB_WEBHOOK_SECRET is short: use at least 24 characters");
 }
 
 function apply(app) {
@@ -34,7 +62,8 @@ function apply(app) {
   settings.batch.enabled = false;
   // The server is backed up from outside (pb_data as a whole), not by PocketBase itself.
   settings.backups.cron = "";
-  // Cloudflare sits in front: the visitor's address, for the rate limits, is in this header.
+  // Cloudflare sits in front: the visitor's address, for the rate limits, is in this header. It's
+  // only true for requests that came through Cloudflare: see ORIGIN_KEY in guard.js.
   settings.trustedProxy.headers = ["CF-Connecting-IP"];
   settings.trustedProxy.useLeftmostIP = false;
   settings.rateLimits.enabled = env("RATE_LIMITS") !== "off";
@@ -70,6 +99,9 @@ function apply(app) {
   // No email is sent, so no new-sign-in alerts.
   users.authAlert.enabled = false;
   app.save(users);
+
+  require(`${__hooks}/installs.js`).convert(app);
+  advise(app);
 }
 
-module.exports = { apply };
+module.exports = { apply, check };

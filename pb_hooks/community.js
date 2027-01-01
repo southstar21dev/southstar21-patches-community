@@ -44,8 +44,25 @@ function cleanName(name) {
   return s.length > 40 ? s.substring(0, 40).trim() : s;
 }
 
+/** Handles that would pass for me, for the apps or for someone in charge. */
+const RESERVED = ["admin", "administrator", "moderator", "mod", "support", "help", "official", "team", "system",
+  "instagram", "youtube", "youtubemusic", "reddit", "pinterest", "google", "github", "morphe", "community"];
+
+function reserved(handle) {
+  const plain = String(handle || "").toLowerCase().replace(/[._]/g, "").replace(/0/g, "o").replace(/1/g, "l");
+  return plain.indexOf("southstar") >= 0 || RESERVED.indexOf(plain) >= 0;
+}
+
+/** A new handle someone picks. The apps say "That name is taken" to it. */
+function checkHandle(e) {
+  const handle = e.record.getString("handle");
+  if (e.hasSuperuserAuth() || handle === e.record.original().getString("handle") || !reserved(handle)) return;
+  throw new BadRequestError("Failed to update record.", { handle: new ValidationError("validation_not_unique", "That name is taken.") });
+}
+
 /** A new account: a handle and an avatar until its owner picks their own. */
 function prepareUser(record) {
+  if (reserved(record.getString("handle"))) record.set("handle", "");
   if (!record.getString("handle")) {
     record.set("handle", "glass" + $security.randomStringWithAlphabet(6, "abcdefghijkmnpqrstuvwxyz23456789"));
   }
@@ -139,7 +156,8 @@ function addTheme(e) {
   const install = String(e.requestInfo().body.install || "");
   checkInstall(install);
   approvedTheme(e.app, id);
-  const hash = installHash(install);
+  const installs = require(`${__hooks}/installs.js`);
+  const hash = installs.hash(install, "adds");
   let seen = null;
   try {
     seen = e.app.findFirstRecordByFilter("adds", "theme = {:t} && install = {:i}", { t: id, i: hash });
@@ -150,7 +168,7 @@ function addTheme(e) {
   if (!seen) {
     const record = new Record(e.app.findCollectionByNameOrId("adds"));
     record.set("theme", id);
-    record.set("install", hash);
+    installs.put(record, install, "adds");
     try {
       e.app.save(record);
       added = true;
@@ -162,11 +180,6 @@ function addTheme(e) {
     }
   }
   return e.json(200, { added: added, adds: e.app.findRecordById("themes", id).getInt("adds") });
-}
-
-/** The install's id as kept: a hash, so the id itself is never stored. */
-function installHash(install) {
-  return $security.sha256("southstar21-install:" + install);
 }
 
 function checkInstall(install) {
@@ -231,7 +244,8 @@ function report(e) {
   checkInstall(install);
   approvedTheme(e.app, id);
   const reason = String(body.reason || "").replace(/\s+/g, " ").trim().substring(0, 300);
-  const hash = installHash(install);
+  const installs = require(`${__hooks}/installs.js`);
+  const hash = installs.hash(install, "reports");
   let seen = null;
   try {
     seen = e.app.findFirstRecordByFilter("reports", "theme = {:t} && install = {:i}", { t: id, i: hash });
@@ -241,7 +255,7 @@ function report(e) {
   if (!seen) {
     const record = new Record(e.app.findCollectionByNameOrId("reports"));
     record.set("theme", id);
-    record.set("install", hash);
+    installs.put(record, install, "reports");
     record.set("reason", reason);
     try {
       e.app.save(record);
@@ -354,6 +368,13 @@ function preview(build, width) {
   };
 }
 
+/** The page for a theme or a link that isn't there. */
+function missing(e) {
+  e.response.header().set("Content-Security-Policy",
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  return e.html(404, $template.loadFiles(`${__hooks}/views/missing.html`).render({}));
+}
+
 const BOTS = /bot|crawl|spider|preview|facebookexternalhit|whatsapp|telegram|slack|discord|twitter|embed/i;
 
 /** GET /t/{id}: the page a shared link opens, with the theme and a way into the app. */
@@ -363,18 +384,25 @@ function themePage(e) {
   try {
     theme = approvedTheme(e.app, id);
   } catch (_) {
-    const html = $template.loadFiles(`${__hooks}/views/missing.html`).render({});
-    return e.html(404, html);
+    return missing(e);
   }
   // Link previews in chats fetch the page too: those aren't opens.
   if (!BOTS.test(e.request.header.get("User-Agent"))) {
     e.app.db().newQuery("UPDATE themes SET opens = opens + 1 WHERE id = {:t}").bind({ t: id }).execute();
   }
-  return e.html(200, renderTheme(e.app, theme, false));
+  return themeHTML(e, theme, false);
+}
+
+/** The page with a policy that runs only its own script. */
+function themeHTML(e, theme, review) {
+  const nonce = $security.randomString(24);
+  e.response.header().set("Content-Security-Policy",
+    `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
+  return e.html(200, renderTheme(e.app, theme, review, nonce));
 }
 
 /** A theme's page: its public one, or the one it has while waiting for review ([review]). */
-function renderTheme(app, theme, review) {
+function renderTheme(app, theme, review, nonce) {
   let creator = null;
   try {
     creator = app.findRecordById("users", theme.getString("creator"));
@@ -391,6 +419,7 @@ function renderTheme(app, theme, review) {
     // The avatar's color, until the page draws the app's avatars.
     hue: (creator ? creator.getInt("avatar") : 0) * 30,
     code: code,
+    nonce: nonce,
     adds: review ? "Waiting for review" : theme.getInt("adds") === 1 ? "1 add" : theme.getInt("adds") + " adds",
     url: base + "/t/" + id,
     review: review,
@@ -412,6 +441,6 @@ function renderTheme(app, theme, review) {
 }
 
 module.exports = {
-  APPS, prepareUser, prepareTheme, prepareThemeUpdate, recountRatings, addTheme, creators, themePage, renderTheme, preview, top, report,
-  pickThemeOfTheMonth, installHash, checkInstall,
+  APPS, missing, prepareUser, prepareTheme, prepareThemeUpdate, recountRatings, addTheme, creators, themePage, themeHTML, preview, top, report,
+  pickThemeOfTheMonth, checkInstall, checkHandle,
 };

@@ -38,7 +38,7 @@ async function api(method, route, { token, body, headers } = {}) {
   } catch (_) {
     // HTML.
   }
-  return { status: res.status, json, text };
+  return { status: res.status, json, text, headers: res.headers };
 }
 
 /** A signed-in account, as Google or GitHub sign-in would make one. */
@@ -60,6 +60,7 @@ function shareTheme(user, name, code) {
 test.before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "community-test-"));
   const env = Object.assign({}, process.env, {
+    DASHBOARD: "on",
     APP_URL: URL,
     GOOGLE_CLIENT_ID: "test-google",
     GOOGLE_CLIENT_SECRET: "test-google-secret",
@@ -238,6 +239,8 @@ test("the link page shows an approved theme and counts opens, not link previews"
   assert.ok(!page.text.includes("<b>test</b>"));
   assert.ok(page.text.includes(t.code));
   assert.ok(!page.text.includes("ZgotmplZ"), "a value the template refused");
+  const nonce = /<script nonce="([A-Za-z0-9]{24})">/.exec(page.text)[1];
+  assert.ok(page.headers.get("content-security-policy").includes(`script-src 'nonce-${nonce}'`), "only its own script runs");
   await api("GET", `/t/${t.id}`, { headers: { "User-Agent": "WhatsApp/2.24" } });
   assert.strictEqual((await api("GET", `/api/collections/themes/records/${t.id}`)).json.opens, 1);
   assert.strictEqual((await api("GET", "/t/nothinghere123")).status, 404);

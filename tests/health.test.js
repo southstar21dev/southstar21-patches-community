@@ -39,7 +39,7 @@ async function api(method, route, { token, body, headers } = {}) {
 
 test.before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "community-health-"));
-  const env = Object.assign({}, process.env, { APP_URL: URL, RATE_LIMITS: "off", REVIEW_KEY: REVIEW_KEY });
+  const env = Object.assign({}, process.env, { DASHBOARD: "on", APP_URL: URL, RATE_LIMITS: "off", REVIEW_KEY: REVIEW_KEY });
   const args = [`--dir=${path.join(dir, "pb_data")}`, `--hooksDir=${path.join(ROOT, "pb_hooks")}`,
     `--migrationsDir=${path.join(ROOT, "pb_migrations")}`];
   execFileSync(BIN, ["migrate", "up", ...args], { env, stdio: "ignore" });

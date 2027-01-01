@@ -3,7 +3,6 @@
 // issues, labels, users and the user-attachments upload, all kept in memory, with every request
 // written down so the tests can check what the server sent.
 const http = require("node:http");
-const crypto = require("node:crypto");
 
 const BOT = "southstar21-patches-bot";
 const TOKEN = "test-github-token";
@@ -21,6 +20,9 @@ function start() {
     failIssues: false,
     // Labels GitHub won't make.
     refuseLabels: new Set(),
+    failEdits: false,
+    /** Called when an issue is about to be made; a promise holds GitHub's answer back. */
+    onIssue: null,
     // GitHub's issue list lagging behind: new issues stay out of it until shown.
     lagNew: false,
     hidden: new Set(),
@@ -30,7 +32,7 @@ function start() {
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
+    req.on("end", async () => {
       const body = Buffer.concat(chunks);
       const url = new URL(req.url, "http://localhost");
       const path = decodeURIComponent(url.pathname);
@@ -57,7 +59,8 @@ function start() {
           repositoryId: url.searchParams.get("repository_id"),
           sent: req.headers["content-type"],
           length: Number(req.headers["content-length"]),
-          sha: crypto.createHash("sha256").update(body).digest("hex"),
+          bytes: body,
+          said: body.includes("52.5200"),
         });
         return send(201, { url: `https://github.com/user-attachments/assets/upload-${state.uploads.length}` });
       }
@@ -81,10 +84,12 @@ function start() {
         const issue = Object.assign({ number: state.next++, state: "open", state_reason: null }, json());
         issue.html_url = `https://github.com/${REPO}/issues/${issue.number}`;
         state.issues.set(issue.number, issue);
+        if (state.onIssue) await state.onIssue(issue);
         if (state.lagNew) state.hidden.add(issue.number);
         return send(201, issue);
       }
       if (req.method === "PATCH" && (m = path.match(/\/issues\/(\d+)$/))) {
+        if (state.failEdits) return send(502, { message: "Bad gateway" });
         const issue = state.issues.get(Number(m[1]));
         if (!issue) return send(404, { message: "Not Found" });
         Object.assign(issue, json());

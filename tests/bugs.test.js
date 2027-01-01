@@ -11,6 +11,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn, execFileSync } = require("node:child_process");
 const mock = require("./github-mock.js");
+const pictures = require("./pictures.js");
 
 const ROOT = path.join(__dirname, "..");
 const BIN = process.env.PB_BIN || path.join(ROOT, ".bin", "pocketbase");
@@ -30,6 +31,7 @@ async function startServer(extra) {
   const port = 19000 + Math.floor(Math.random() * 2000);
   const url = `http://127.0.0.1:${port}`;
   const env = Object.assign({}, process.env, {
+    DASHBOARD: "on",
     APP_URL: url,
     RATE_LIMITS: "off",
     REVIEW_KEY: REVIEW_KEY,
@@ -97,9 +99,8 @@ function sendReport(s, data, { token, shots } = {}) {
   return call(s, "POST", "/api/community/bugs", { token, raw: form.body, headers: { "Content-Type": form.type } });
 }
 
-const png = (size) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), crypto.randomBytes(size || 3000)]);
-const jpeg = () => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00]), crypto.randomBytes(2000)]);
-const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
+const png = () => pictures.png(30, 40);
+const jpeg = () => pictures.jpeg;
 
 let installs = 0;
 /** A new install id, so each test has its own 3 a day. */
@@ -240,17 +241,17 @@ test("limits are worded for people", async () => {
     assert.strictEqual(res.status, 400, JSON.stringify(change).substring(0, 80));
     assert.strictEqual(res.json.message, message);
   }
-  const five = Array.from({ length: 5 }, () => ({ bytes: png(100) }));
+  const five = Array.from({ length: 5 }, () => ({ bytes: png() }));
   assert.strictEqual((await sendReport(pb, report(), { shots: five })).json.message, "Add 4 screenshots at most.");
   const text = await sendReport(pb, report(), { shots: [{ bytes: Buffer.from("just some text, not a picture"), type: "image/png" }] });
   assert.strictEqual(text.json.message, "Screenshots must be PNG, JPEG or WebP images.");
-  const big = await sendReport(pb, report(), { shots: [{ bytes: png(10 * 1024 * 1024) }] });
+  const big = await sendReport(pb, report(), { shots: [{ bytes: pictures.png(2000, 2000) }] });
   assert.strictEqual(big.status, 400);
   assert.strictEqual(big.json.message, "Each screenshot can be 10 MB at most.");
 });
 
 test("four screenshots of nearly 10 MB each fit in one report", async () => {
-  const shots = Array.from({ length: 4 }, () => ({ bytes: png(10 * 1024 * 1024 - 100) }));
+  const shots = Array.from({ length: 4 }, () => ({ bytes: pictures.png(1860, 1860) }));
   const sent = await sendReport(pb, report(), { shots });
   assert.strictEqual(sent.status, 200, sent.text);
   const stored = await call(pb, "GET", `/api/collections/bug_reports/records/${sent.json.id}`, { token: pb.admin });
@@ -347,8 +348,8 @@ test("approved in the dashboard: the issue goes out with labels, body and screen
     ["screenshot-1.png", "image/png", String(mock.REPO_ID), "application/octet-stream"],
     ["screenshot-2.jpg", "image/jpeg", String(mock.REPO_ID), "application/octet-stream"],
   ]);
-  assert.deepStrictEqual(uploads.map((u) => u.sha), shots.map((s) => sha(s.bytes)), "the bytes as sent");
-  assert.deepStrictEqual(uploads.map((u) => u.length), shots.map((s) => s.bytes.length));
+  assert.ok(uploads.every((u) => u.length > 50 && !u.said), "nothing the pictures said about themselves");
+  assert.ok(uploads.every((u) => u.length === u.bytes.length), "whole, with their length");
 
   assert.strictEqual(issue.body, [
     "### What happened",
@@ -681,6 +682,77 @@ test("deleting an account takes its reports and blanks their issues", async () =
   assert.strictEqual(github.state.issues.get(n).state, "closed");
 });
 
+/** Runs the 5 minute job now. */
+async function runCron(s, id) {
+  assert.strictEqual((await call(s, "POST", `/api/crons/${id}`, { token: s.admin })).status, 204);
+  await new Promise((r) => setTimeout(r, 300));
+}
+
+async function published(data, token) {
+  const sent = await sendReport(pb, data, { token });
+  assert.strictEqual(sent.status, 200, sent.text);
+  const done = await call(pb, "POST", `/api/community/review/bugs/${sent.json.id}`,
+    { headers: { "X-Review-Key": REVIEW_KEY }, body: { decision: "approve" } });
+  return { id: sent.json.id, issue: done.json.issue };
+}
+
+const waiting = async () => (await call(pb, "GET", "/api/collections/issue_removals/records", { token: pb.admin })).json.items;
+
+test("a deleted report's title goes too", async () => {
+  const data = report({ title: "Anna Smith sees a crash" });
+  const r = await published(data);
+  assert.strictEqual((await call(pb, "DELETE", `/api/community/bugs/${r.id}`, { headers: { "X-Install": data.install } })).status, 204);
+  const issue = github.state.issues.get(r.issue);
+  assert.ok(!JSON.stringify(issue).includes("Anna"), JSON.stringify(issue));
+  assert.strictEqual(issue.title, "Removed by the reporter");
+});
+
+test("GitHub down when deleting: the app is told, and it's tried again until GitHub takes it", async () => {
+  const data = report();
+  const r = await published(data);
+  const user = await account(pb, "down@example.com");
+  const theirs = await published(report({ title: "Sent with an account" }), user.token);
+  github.state.failEdits = true;
+  try {
+    const answer = await call(pb, "DELETE", `/api/community/bugs/${r.id}`, { headers: { "X-Install": data.install } });
+    assert.strictEqual(answer.status, 200);
+    assert.strictEqual(answer.json.deleted, true);
+    assert.strictEqual(answer.json.waiting, 1);
+    const left = await fetch(`${pb.url}/api/collections/users/records/${user.id}`, { method: "DELETE", headers: { Authorization: user.token } });
+    assert.strictEqual(left.status, 204);
+    assert.strictEqual(left.headers.get("x-issues-to-blank"), "1");
+    await runCron(pb, "bug-publish");
+    assert.deepStrictEqual((await waiting()).map((w) => w.issue).sort(), [r.issue, theirs.issue].sort());
+    assert.ok((await waiting()).every((w) => w.tries >= 2 && w.error === "GitHub answered 502"));
+  } finally {
+    github.state.failEdits = false;
+  }
+  await runCron(pb, "bug-publish");
+  assert.deepStrictEqual(await waiting(), []);
+  for (const n of [r.issue, theirs.issue]) {
+    const issue = github.state.issues.get(n);
+    assert.deepStrictEqual([issue.title, issue.body, issue.state], ["Removed by the reporter", "Removed by the reporter.", "closed"]);
+  }
+  assert.strictEqual((await call(pb, "GET", "/api/collections/issue_removals/records")).status, 403, "nobody else reads the list");
+});
+
+test("deleted while it's on its way to GitHub: the issue doesn't stay", async () => {
+  const data = report({ title: "Deleted on its way" });
+  const sent = await sendReport(pb, data);
+  let gone = null;
+  github.state.onIssue = async () => {
+    gone = await call(pb, "DELETE", `/api/community/bugs/${sent.json.id}`, { headers: { "X-Install": data.install } });
+  };
+  try {
+    await call(pb, "POST", `/api/community/review/bugs/${sent.json.id}`, { headers: { "X-Review-Key": REVIEW_KEY }, body: { decision: "approve" } });
+  } finally {
+    github.state.onIssue = null;
+  }
+  assert.strictEqual(gone.status, 204);
+  assert.ok(![...github.state.issues.values()].some((i) => i.title.includes("Deleted on its way")));
+  assert.deepStrictEqual(await waiting(), []);
+});
+
 test("reports leave the server 30 days after their issue closes", async () => {
   const old = (await sendReport(pb, report())).json;
   const recent = (await sendReport(pb, report())).json;
@@ -806,13 +878,19 @@ test("BUG_REVIEW=off: a report is an issue at once", async () => {
 });
 
 test("an @name in a report doesn't notify anyone on GitHub", async () => {
-  const data = report({ steps: "", phone: null, settings: null, patches: null, others: [],
-    what: "Same as @octocat said, mail me at me@example.com. <details>" });
+  const data = report({ steps: "", settings: null, patches: ["Look `a", "Glow @octocat`"], phone: Object.assign({}, report().phone, { model: "Galaxy @octocat" }),
+    others: [{ name: "Other @octocat patches", sent: false }],
+    what: `Same as \`@octocat\` said, @@octocat too, mail me at me@example.com. <details> Like other/repo#12, but ${mock.REPO}#3` });
   const sent = await sendReport(pb, data);
   await approve(pb, sent.json.id);
   const r = (await call(pb, "GET", `/api/community/bugs/${sent.json.id}?install=${data.install}`)).json;
   const body = github.state.issues.get(r.issue).body;
-  assert.ok(body.includes("Same as `@octocat` said, mail me at me@example.com. &lt;details>"), body);
+  const gap = "\u200b";
+  assert.ok(body.includes(`Same as \`@${gap}octocat\` said, @@${gap}octocat too, mail me at me@example.com. &lt;details>`), body);
+  assert.ok(body.includes(`other/repo#${gap}12, but ${mock.REPO}#3`), body);
+  assert.ok(body.includes(`Galaxy @${gap}octocat, Android 16`), body);
+  assert.ok(body.includes(`Other @${gap}octocat patches`), body);
+  assert.ok(!/(^|[^\w])@[A-Za-z0-9]/m.test(body), body);
 });
 
 // -------------------------------------------------------------------
@@ -1165,7 +1243,7 @@ test("the migration: reports already there become Instagram bugs, and it goes ba
   fs.rmSync(path.join(migrations, added));
   const port = 21000 + Math.floor(Math.random() * 2000);
   const url = `http://127.0.0.1:${port}`;
-  const env = Object.assign({}, process.env, { APP_URL: url, RATE_LIMITS: "off", GITHUB_TOKEN: "" });
+  const env = Object.assign({}, process.env, { DASHBOARD: "on", APP_URL: url, RATE_LIMITS: "off", GITHUB_TOKEN: "" });
   // The hooks as they are: only the data comes from before.
   const args = [`--dir=${path.join(dir, "pb_data")}`, `--hooksDir=${path.join(ROOT, "pb_hooks")}`,
     `--migrationsDir=${migrations}`];

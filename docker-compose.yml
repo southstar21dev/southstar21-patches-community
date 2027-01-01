@@ -4,6 +4,16 @@ services:
   pocketbase:
     build: .
     restart: unless-stopped
+    # Only the data can be written, and only by the server's own user with no extra rights.
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777,noexec,nosuid
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    # Drawing big screenshots again takes up to 800 MB for a moment, and /tmp counts too.
+    mem_limit: 1536m
     environment:
       APP_URL: ${APP_URL:-https://patches.southstar21.dev}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
@@ -17,6 +27,16 @@ services:
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
       GITHUB_BOT_LOGIN: ${GITHUB_BOT_LOGIN:-}
       BUG_REVIEW: ${BUG_REVIEW:-on}
+      # Who gets in (pb_hooks/guard.js): "on" opens the dashboard at /_/, and the key Cloudflare
+      # adds to each request, so nothing that goes around it counts.
+      DASHBOARD: ${DASHBOARD:-off}
+      ORIGIN_KEY: ${ORIGIN_KEY:-}
+      # Hashes installs apart for adds, theme reports and bug reports (pb_hooks/installs.js). Set
+      # it once and keep a copy.
+      HASH_KEY: ${HASH_KEY:-}
+      # Reviewing from my tracker app (pb_hooks/review.js).
+      REVIEW_KEY: ${REVIEW_KEY:-}
+      GOMEMLIMIT: 800MiB
       BUG_RATE_PER_DAY: ${BUG_RATE_PER_DAY:-3}
     volumes:
       - pb_data:/pb/pb_data

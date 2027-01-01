@@ -1,37 +1,38 @@
 # Privacy: Community themes, bug reports and suggestions
 
-Community themes, bug reports and suggestions are optional parts of southstar21 Patches, with
-one policy and one agreement for them. The app sends nothing to this server until you agree to
-this policy. Agreeing turns them on; Stop using Community, in Community's Profile or in Report
-a bug, takes the agreement back and turns them off. They're in Instagram, YouTube Music, Reddit,
-X, YouTube and Pinterest, and each app is on its own: you agree in it, it has its own random id
-and sign-in, and stopping in one doesn't stop the others. The policy is built into the app, so
-you can read it there before agreeing, and reading it sends nothing. This page says what the
-server at patches.southstar21.dev keeps, and why.
+Community themes, bug reports and suggestions are optional parts of southstar21 Patches, in
+Instagram, YouTube Music, Reddit, X, YouTube and Pinterest, with one policy and one agreement for all
+of them. The app sends nothing to this server until you agree to this policy. Agreeing turns them on;
+Stop using Community, in Community's Profile or in Report a bug, takes the agreement back and turns
+them off. Each app is on its own: you agree in it, it has its own random id and sign-in, and stopping
+in one doesn't stop the others. The policy is built into the app, so you can read it there before
+agreeing, and reading it sends nothing. This page says what the server at patches.southstar21.dev
+keeps, and why.
 
-You can always leave: turn off bug reports and Community whenever you like, in Community's
-Profile or in Report a bug. Nothing more is sent from that app after that. Have an account?
-Delete it in Community's Profile, with everything you shared. Without an account, delete your
-bug reports and suggestions one by one where you sent them.
+You can always leave: turn off bug reports and Community whenever you like, in Community's Profile or
+in Report a bug. Nothing more is sent from that app after that. Have an account? Delete it in
+Community's Profile, with everything you sent while signed in.
 
-Last updated: 28 December 2026, version 6.
+Last updated: 1 January 2027, version 7.
 
 ## Without an account
 
 You can browse, try and add themes without signing in.
 
-- **Adding a theme:** the app sends a random id made for your install, never anything from your
-  phone or your account in that app. The server keeps only a one-way hash of it, next to the
-  theme, so each install counts once.
-- **Reporting a theme:** the app sends the reason you pick and the random id made for your
-  install. The server keeps only a one-way hash of the id, so each install reports a theme once.
-- **Opening a shared link:** the theme's open count goes up by one. Nothing about you is kept.
+- **Adding a theme:** the app sends a random id made for this install, never anything from your phone
+  or your account in the app. The server keeps only a one-way hash of it, next to the theme, so each
+  install counts once.
+- **Reporting a theme:** the app sends the reason you pick and the random id. The server keeps only a
+  one-way hash of the id, so each install reports a theme once.
+- **Opening a shared link:** the theme's open count goes up by one. Nothing about you is kept with it.
+- **One id for all of it:** the same id goes with a theme you add, a theme you report, and your bug
+  reports and suggestions. The server keeps only a one-way hash of it with each, but the hashes can be
+  the same, so it could tell that they came from the same install. The app never puts the id in a web
+  address, so it isn't in the server's log.
 
 ## With an account
 
-You need an account to share themes and to rate them. You sign in with Google or GitHub. It's
-one account for all the apps; you sign in in each app on its own, and the sign-in stays in that
-app's storage.
+You need an account to share themes and to rate them. You sign in with Google or GitHub.
 
 | What is kept | Why |
 | --- | --- |
@@ -39,58 +40,77 @@ app's storage.
 | Your handle and avatar (one of the app's built-in ones) | Shown next to the themes you share |
 | The themes you share: name, build code (which says the app), when, and their review state | To show them in Community |
 | Your ratings | To count each account once per theme |
+| When you last signed in with Google or GitHub | A sign-in ends after 180 days at most, or 5 days without use. Never shown to anyone |
 
-Your name and profile picture from Google or GitHub are not copied. Your account in Instagram or
-the other apps is never linked, read or sent.
+When you sign in, a page of this server asks you to tap Continue. Signing in has a short-lived code
+from Google or GitHub, which goes to your app only after that tap and is never logged.
+
+Your name and profile picture from Google or GitHub are not copied. Your account in Instagram or the
+other apps is never linked, read or sent.
 
 ## Bug reports and suggestions
 
-- **Which app:** each one says which app it was sent from.
-- **What a suggestion sends:** what you write, the patch if you pick one, screenshots if you
-  add them, the app's version and the patches' version, and the random id made for this
-  install. Sent while signed in, it is also tied to your account. No phone model, Android
-  version, settings, list of patches, crashes or what stopped working. What is said below about
-  screenshots, what becomes public, your GitHub name, how long it's kept, deleting and limits
-  goes for both.
-- **No account needed:** anyone who agrees to this policy can send one.
-- **What a bug report sends:** what you write, the phone details and settings you leave on, the
-  list of your other southstar21 patches that are on if you leave it on, in Instagram, which
-  features of the patches stopped working since it last started or the time before, if you
-  leave it on (each with the error's type, a short message with any text left out, and where in
-  the patches' code it happened), screenshots if you add them, whether Piko, HushGram or Morphe
-  Patches is installed (always, so the issue says so), the settings you changed in them if you
-  say yes, and the random id made for this install, so this phone can list your reports. The
-  server keeps only a one-way hash of that id. Sent while signed in, a report is also tied to
-  your account, so it's listed and deleted with it.
-- **Crashes, in Instagram:** if it crashed in the last day, a report says so too, unless you
-  turn off What stopped working: the error's type, a short message with quoted text and links
-  left out, where in Instagram's or the patches' code it happened, and which glass parts were
-  on screen. The full crash logs stay on your phone.
-- **Screenshots:** up to 4, 10 MB each. They're public on the issue, on GitHub. Screen
-  recordings can only be added on GitHub itself, with your own GitHub account.
-- **What becomes public:** the issue on GitHub, with everything the Review screen shows you
-  before you send. Never the install id.
-- **Your GitHub name:** only when you're signed in with GitHub and turn on Mention me. Then it's
-  on the issue, and GitHub notifies you of replies.
-- **How long the server keeps it:** until 30 days after the issue is closed, then it's deleted.
-  Issues on GitHub stay, like any other.
-- **Deleting a report:** delete it in the app: it leaves the server at once, and its text on
-  GitHub is replaced with "Removed by the reporter". Screenshots already on GitHub may stay
-  there, at their links.
+- **No account needed:** anyone who agrees to this policy can send one. Each one says which app it was
+  sent from.
+- **What a suggestion sends:** what you write, the patch if you pick one, screenshots if you add them,
+  the app's version and the patches' version, and the random id of this install. No phone model,
+  Android version, settings, list of patches, crashes or what stopped working. Sent while signed in,
+  it is also tied to your account. What is said below about screenshots, what becomes public, your
+  GitHub name, how long it's kept, deleting and limits goes for both.
+- **What a bug report sends:** what you write, the phone details and settings you leave on, the list
+  of your other southstar21 patches that are on if you leave it on, in Instagram, which features of the
+  patches stopped working since it last started or the time before, if you leave it on (each with the
+  error's type, where in the patches' code it happened, and its message if it's one that Android, Java
+  or the patches are known to use, without what varies in it, such as names, text and links),
+  screenshots if you add them, whether Piko, HushGram or Morphe Patches is installed (always, so the
+  issue says so), the settings you changed in them if you say yes, and the random id of this install,
+  so this phone can list your reports. The server keeps only a one-way hash of the id. Sent while
+  signed in, a report is also tied to your account, so it's listed and deleted with it.
+- **Crashes, in Instagram:** if it crashed in the last day, a report says so too, unless you turn off
+  What stopped working: the error's type, its message by the same rule, where in Instagram's or the
+  patches' code it happened, and which glass parts were on screen. The full crash logs stay on your
+  phone.
+- **Screenshots:** up to 4, 10 MB each. They're public on the issue, on GitHub, with everything they
+  show. What is hidden in the file, such as where and when a photo was taken and with which phone, is
+  taken out on your phone before it's sent. The server draws each picture again before keeping it, and
+  drops its file name. Screen recordings can only be added on GitHub itself, with your own GitHub
+  account.
+- **What becomes public:** the issue on GitHub, with everything the Review screen shows you before you
+  send. Never the install id.
+- **Your GitHub name:** only when you're signed in with GitHub and turn on Mention me. Then it's on the
+  issue, and GitHub notifies you of replies.
+- **How long the server keeps it:** until 30 days after the issue is closed, then it's deleted. Issues
+  on GitHub stay, like any other.
+- **Deleting a report:** delete it in the app: it leaves the server at once, and its title and text on
+  GitHub are replaced with "Removed by the reporter". If GitHub can't be reached, the server keeps
+  only the issue's number and tries again every 5 minutes until it's done. GitHub's edit history can
+  still show the old text, and screenshots already on GitHub may stay there, at their links. Write to
+  me to have those removed too.
 - **Limits:** a few reports a day per install, to keep spam out.
 
 ## Health messages
 
-- **What this phone sends:** as Instagram starts, and when you open Health, the app asks the
-  server for my notes on the patches, such as a known issue on a new Instagram build. The
-  request carries nothing about you, your phone or your install, not even the Instagram
-  version: the app picks the notes for its version itself. The notes only say something;
-  nothing in the app is switched on or off by them. The other apps don't ask for these.
+- **What this phone sends:** as Instagram starts, and when you open Health, the app asks the server for
+  my notes on the patches, such as a known issue on a new Instagram build. The request says nothing
+  about you, your phone or your install, not even the Instagram version: the app picks the notes for
+  its version itself. The notes only say something; nothing in the app is switched on or off by them.
+  The other apps don't ask for these.
+
+## Google's fonts, in Instagram
+
+A Google font in the Look studio is downloaded from Google by Google Play services, which then knows
+which font your phone asked for. That has nothing to do with this server or with this agreement, and it
+doesn't happen while no such font is picked or previewed.
 
 ## Logs
 
-The server keeps a log of requests (time, path, status) for 3 days, to spot errors and abuse,
-without IP addresses. Rate limits use your IP address in memory only, for up to a minute.
+The server keeps a log of requests for 3 days, to spot errors and abuse: the time, the method, the
+path, the status, how long it took and whether it came with an account's sign-in, but not whose. No IP
+addresses, no install id, nothing about your phone or the page you came from. Paths can hold the id of
+a theme or a report.
+
+Every request comes from an IP address. My server uses it to stop spam, in memory only, for up to an
+hour. Cloudflare, which stands in front of the server, sees it too, under its own privacy policy.
 
 ## Where it lives
 
@@ -102,31 +122,50 @@ check exactly what it keeps.
 
 ## Stopping
 
-Stop using Community in an app (Community's Profile, Danger zone, or Report a bug's Privacy
-card): it signs you out in that app, takes back your agreement there and turns off Community,
-bug reports and suggestions in it, and that app sends nothing more until you agree again. Your
-account, if you have one, stays until you delete it. Themes you added stay on your phone.
+Stop using Community in the app (Community's Profile, Danger zone, or in Report a bug): it signs you
+out in that app, takes back your agreement there and turns off Community, bug reports and suggestions,
+and that app sends nothing more until you agree again. Your account, if you have one, stays until you
+delete it. Themes you added stay on your phone.
 
 ## Deleting
 
-Delete your account in any of the apps (Community's Profile, Danger zone): your account, the
-themes you shared, your ratings, your bug reports and your suggestions from every app are
-deleted at once, and the text of those reports' issues on GitHub is replaced with "Removed by
-the reporter" and they are closed. Screenshots already on GitHub may stay there. They leave the
-backups within 14 days. A theme you added from someone else stays on your phone; it's yours.
+Delete your account in the app (Community's Profile, Danger zone): your account, the themes you
+shared, your ratings, and the bug reports and suggestions you sent while signed in, from every app, are
+deleted at once, and leave the backups within 14 days. The issues of your reports on GitHub say
+"Removed by the reporter" and are closed, with the same limits as deleting one report. A theme you
+added from someone else stays on your phone; it's yours.
+
+What isn't tied to your account: bug reports and suggestions you sent without signing in. The app you
+delete your account in deletes its own first. Delete the ones from other apps one by one, in the app you
+sent them from. The one-way hash of an install's id stays with the themes it added or reported, so each
+install still counts once.
 
 ## Changes
 
 If this policy changes, the app shows what changed and asks you to agree again before it
 sends anything more.
 
+What changed in version 7 (1 January 2027):
+
+- **What goes with an error:** less: its message goes only if it's one that Android, Java or the
+  patches are known to use, without what varies in it.
+- **Screenshots:** what is hidden in the file, such as where a photo was taken, is taken out before
+  it's sent.
+- **What this policy said wrong:** deleting your account doesn't delete reports you sent from other
+  apps without signing in, GitHub can still show parts of a deleted report, your IP address is used in memory for up
+  to an hour, not a minute, and one random id goes with themes and reports alike. That was so before
+  too: now it says so.
+- **New here:** Google's fonts in Instagram, and that Cloudflare sees your IP address.
+- **On the server:** its log keeps less, screenshots are drawn again, a deleted report's issue loses
+  its title too and is tried again until GitHub takes it, and a sign-in ends after 180 days at most.
+
 What changed in version 6 (28 December 2026):
 
-- **More apps:** Community, with its themes and bug reports, is also in YouTube Music, Reddit,
-  X, YouTube and Pinterest. You agree in each app on its own, one account works in all of them,
-  and themes and reports say which app they're from.
-- **Suggestions:** you can also suggest something. It sends less than a bug report, and becomes
-  a public issue on GitHub the same way.
+- **More apps:** Community, with its themes and bug reports, is also in YouTube Music, Reddit, X,
+  YouTube and Pinterest. You agree in each app on its own, one account works in all of them, and themes
+  and reports say which app they're from.
+- **Suggestions:** you can also suggest something. It sends less than a bug report, and becomes a
+  public issue on GitHub the same way.
 - **Other patch sets:** a bug report also says whether Morphe Patches is installed.
 
 What changed in version 5 (22 December 2026):

@@ -56,7 +56,7 @@ async function call(server, method, route, { token, body, headers } = {}) {
 async function serve(args) {
   const port = 23000 + Math.floor(Math.random() * 2000);
   const url = `http://127.0.0.1:${port}`;
-  const env = Object.assign({}, process.env, { APP_URL: url, RATE_LIMITS: "off", REVIEW_KEY, GITHUB_TOKEN: "" });
+  const env = Object.assign({}, process.env, { DASHBOARD: "on", APP_URL: url, RATE_LIMITS: "off", REVIEW_KEY, GITHUB_TOKEN: "" });
   const child = spawn(BIN, ["serve", `--http=127.0.0.1:${port}`, "--automigrate=false", "--hooksWatch=false", ...args],
     { env, stdio: "ignore" });
   servers.push(child);
@@ -76,14 +76,17 @@ async function serve(args) {
   return server;
 }
 
+/** The commands need the address too, as the server does. */
+const ENV = Object.assign({}, process.env, { APP_URL: "http://127.0.0.1:1" });
+
 /** An empty data folder, migrated with [migrations]. */
 function setUp(migrations) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "community-themes-"));
   dirs.push(dir);
   const args = [`--dir=${path.join(dir, "pb_data")}`, `--hooksDir=${path.join(ROOT, "pb_hooks")}`,
     `--migrationsDir=${migrations || path.join(ROOT, "pb_migrations")}`];
-  execFileSync(BIN, ["migrate", "up", ...args], { stdio: "ignore" });
-  execFileSync(BIN, ["superuser", "upsert", "admin@example.com", "admin-password-1", ...args], { stdio: "ignore" });
+  execFileSync(BIN, ["migrate", "up", ...args], { env: ENV, stdio: "ignore" });
+  execFileSync(BIN, ["superuser", "upsert", "admin@example.com", "admin-password-1", ...args], { env: ENV, stdio: "ignore" });
   return { dir, args };
 }
 
@@ -383,7 +386,7 @@ test("the migration: themes already there are Instagram's, and it goes back", as
   await stop(server);
 
   up();
-  execFileSync(BIN, ["migrate", "up", ...args], { stdio: "ignore" });
+  execFileSync(BIN, ["migrate", "up", ...args], { env: ENV, stdio: "ignore" });
   server = await serve(args);
   const after = await get(server, before.id);
   assert.deepStrictEqual([after.app, after.code, after.status, after.updated], ["instagram", was.code, "approved", was.updated]);
@@ -395,7 +398,7 @@ test("the migration: themes already there are Instagram's, and it goes back", as
   await change(server, theirs.id, { status: "approved", month: "2026-12" });
   await stop(server);
 
-  execFileSync(BIN, ["migrate", "down", "1", ...args], { input: "y\n", stdio: ["pipe", "ignore", "ignore"] });
+  execFileSync(BIN, ["migrate", "down", "1", ...args], { env: ENV, input: "y\n", stdio: ["pipe", "ignore", "ignore"] });
   // Serving applies what's pending, so without the file while looking.
   fs.rmSync(path.join(migrations, added));
   server = await serve(args);
@@ -406,5 +409,5 @@ test("the migration: themes already there are Instagram's, and it goes back", as
   assert.deepStrictEqual(list.json.items.map((t) => t.id), [before.id]);
   await stop(server);
   up();
-  execFileSync(BIN, ["migrate", "up", ...args], { stdio: "ignore" });
+  execFileSync(BIN, ["migrate", "up", ...args], { env: ENV, stdio: "ignore" });
 });

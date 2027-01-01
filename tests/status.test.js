@@ -51,7 +51,7 @@ const status = () => api("GET", "/api/community/review/status", { headers: KEY }
 test.before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "community-status-"));
   const env = Object.assign({}, process.env, {
-    APP_URL: URL, RATE_LIMITS: "off", REVIEW_KEY, GITHUB_TOKEN: "", GITHUB_WEBHOOK_SECRET: SECRET, SOURCE_COMMIT: "abc123",
+    DASHBOARD: "on", APP_URL: URL, RATE_LIMITS: "off", REVIEW_KEY, GITHUB_TOKEN: "", GITHUB_WEBHOOK_SECRET: SECRET, SOURCE_COMMIT: "abc123",
   });
   const args = [`--dir=${path.join(dir, "pb_data")}`, `--hooksDir=${path.join(ROOT, "pb_hooks")}`,
     `--migrationsDir=${path.join(ROOT, "pb_migrations")}`];
