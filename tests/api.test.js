@@ -103,7 +103,7 @@ test("settings come from the environment", async () => {
   assert.strictEqual(settings.json.logs.maxDays, 3);
   assert.strictEqual(settings.json.logs.logIP, false);
   assert.deepStrictEqual(settings.json.rateLimits.rules.map((r) => r.label),
-    ["*:auth", "*:create", "POST /api/community/bugs", "POST /api/community/github/webhook", "POST /api/community/", "/t/",
+    ["*:auth", "*:create", "POST /api/community/bugs", "POST /api/community/github/webhook", "POST /api/community/", "/t/", "/status", "/status/",
       "/review/", "/api/"]);
   assert.strictEqual(settings.json.meta.appURL, URL);
   assert.strictEqual(settings.json.backups.cron, "");

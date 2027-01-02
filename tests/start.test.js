@@ -143,8 +143,8 @@ test("installs get a key: old rows are made over once, nobody loses anything, an
   const count = () => ["users", "themes", "adds", "reports", "bug_reports"].map((name) => rows(`SELECT count(*) n FROM ${name}`)[0].n);
   const before = count();
   const migrate = (extra, ...command) => spawnSync(BIN, ["migrate", ...command, ...args], { env: environment(extra), input: "y\n" });
-  assert.strictEqual(migrate({}, "down", "3").status, 0);
-  assert.deepStrictEqual(rows("SELECT name FROM sqlite_master WHERE name IN ('ended_sessions', 'issue_removals')"), []);
+  assert.strictEqual(migrate({}, "down", "4").status, 0);
+  assert.deepStrictEqual(rows("SELECT name FROM sqlite_master WHERE name IN ('ended_sessions', 'issue_removals', 'same_here', 'issue_notes')"), []);
   assert.deepStrictEqual(count(), before);
   for (let i = 0; i < 2; i++) assert.strictEqual(migrate({}, "up").status, 0);
   assert.deepStrictEqual(count(), before);
@@ -162,7 +162,7 @@ test("installs get a key: old rows are made over once, nobody loses anything, an
   assert.strictEqual(await mine(), 1);
 
   await stop();
-  const back = migrate({ HASH_KEY }, "down", "1");
+  const back = migrate({ HASH_KEY }, "down", "2");
   assert.match(String(back.stdout) + back.stderr, /HASH_KEY was used/, "no way back that would lose who sent what");
   assert.match(await start(), /HASH_KEY is missing/);
   assert.strictEqual(await start({ HASH_KEY }), "", "and with it again, all is well");

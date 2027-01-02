@@ -205,17 +205,20 @@ function bugItem(app, base, report) {
   const shots = [];
   for (let n = 1; n <= count; n++) shots.push(`${base}/review/bug/${report.id}/shot/${n}?sig=${sig}`);
   const what = report.getString("what").replace(/\s+/g, " ").trim();
+  // A crash that is on an issue already: approving it adds a comment there, no new issue.
+  const same = report.getInt("issue") ? null : require(`${__hooks}/same.js`).sameCrash(app, report);
   return {
     id: report.id,
     kind: "bug",
     app: bugs.appOf(report),
     report: bugs.kindOf(report),
     title: report.getString("title"),
-    subtitle: (report.getString("patch") || "No patch") +
+    subtitle: (same ? `Same crash as #${same.issue}, ` : "") + (report.getString("patch") || "No patch") +
       (count ? (count === 1 ? ", 1 screenshot" : `, ${count} screenshots`) : ""),
     detail: what.length > 280 ? what.substring(0, 279).trim() + "\u2026" : what,
     body: bugs.issueBody(report, count ? (count === 1 ? "1 screenshot" : `${count} screenshots`) : ""),
     labels: bugs.labelsOf(report),
+    joins: same ? same.issue : 0,
     shots: shots,
     created: iso(report.getDateTime("created")),
     preview: `${base}/review/bug/${report.id}?sig=${sig}`,

@@ -13,7 +13,7 @@ You can always leave: turn off bug reports and Community whenever you like, in C
 in Report a bug. Nothing more is sent from that app after that. Have an account? Delete it in
 Community's Profile, with everything you sent while signed in.
 
-Last updated: 1 January 2027, version 7.
+Last updated: 2 January 2027, version 8.
 
 ## Without an account
 
@@ -62,14 +62,24 @@ other apps is never linked, read or sent.
   patches stopped working since it last started or the time before, if you leave it on (each with the
   error's type, where in the patches' code it happened, and its message if it's one that Android, Java
   or the patches are known to use, without what varies in it, such as names, text and links),
-  screenshots if you add them, whether Piko, HushGram or Morphe Patches is installed (always, so the
-  issue says so), the settings you changed in them if you say yes, and the random id of this install,
-  so this phone can list your reports. The server keeps only a one-way hash of the id. Sent while
+  screenshots if you add them, which other patch makers' patches are in the app, out of Piko, HushGram,
+  Morphe Patches, HushPinterest, X Swipe, bin0culars and Adobo (always, so the issue says so), the
+  settings you changed in them if you say yes, and the random id of this install, so this phone can
+  list your reports. The server keeps only a one-way hash of the id. Sent while
   signed in, a report is also tied to your account, so it's listed and deleted with it.
 - **Crashes, in Instagram:** if it crashed in the last day, a report says so too, unless you turn off
   What stopped working: the error's type, its message by the same rule, where in Instagram's or the
   patches' code it happened, and which glass parts were on screen. The full crash logs stay on your
   phone.
+- **Old patches:** a bug report from patches older than the newest stable version isn't taken, and
+  nothing of it is kept: the answer says how to update.
+- **A crash somebody reported already:** your report becomes a comment on that issue instead of an
+  issue of its own. The rest is the same, deleting it included.
+- **I have this too:** instead of a report you can add your phone to an issue that is there. That sends
+  the app, the patches' version, the app's version, the phone's model, the Android version and the
+  random id of this install. All but the id is listed in a comment on the issue, without a name. The
+  server keeps it, with a one-way hash of the id, until 30 days after the issue is closed. Take it back
+  in the app, and it leaves the server and the comment.
 - **Screenshots:** up to 4, 10 MB each. They're public on the issue, on GitHub, with everything they
   show. What is hidden in the file, such as where and when a photo was taken and with which phone, is
   taken out on your phone before it's sent. The server draws each picture again before keeping it, and
@@ -88,13 +98,14 @@ other apps is never linked, read or sent.
   me to have those removed too.
 - **Limits:** a few reports a day per install, to keep spam out.
 
-## Health messages
+## Updates and known issues
 
-- **What this phone sends:** as Instagram starts, and when you open Health, the app asks the server for
-  my notes on the patches, such as a known issue on a new Instagram build. The request says nothing
-  about you, your phone or your install, not even the Instagram version: the app picks the notes for
-  its version itself. The notes only say something; nothing in the app is switched on or off by them.
-  The other apps don't ask for these.
+- **What this phone sends:** when you open the southstar21 Patches menu, and as Instagram starts, the app asks
+  the server for the newest version of the patches, what changed in it, and my notes on the patches,
+  such as a known issue on a new version of the app. The request says which app is asking and nothing
+  else: nothing about you, your phone or your install, and not which versions you have. Whether you're
+  up to date is worked out on your phone. The answer only says something; nothing in the app is switched
+  on or off by it.
 
 ## Google's fonts, in Instagram
 
@@ -144,6 +155,15 @@ install still counts once.
 
 If this policy changes, the app shows what changed and asks you to agree again before it
 sends anything more.
+
+What changed in version 8 (2 January 2027):
+
+- **Updates and known issues:** every app, not only Instagram, asks for the newest version of the
+  patches and my notes on them. The request says which app is asking and nothing else.
+- **I have this too:** add your phone to an issue that is there. Its model and the versions you use go
+  on the issue, in public, until you take it back.
+- **Bug reports:** ones from old patches aren't taken, a crash that is known becomes a comment on its
+  issue, and a report also names HushPinterest, X Swipe, bin0culars and Adobo if they're in the app.
 
 What changed in version 7 (1 January 2027):
 

@@ -20,7 +20,13 @@
 // The last three take the install's id in the X-Install header, so it stays out of the request
 // logs (they keep the URL). Apps from before ask with ?install=X, which still works.
 // GET    /api/community/bugs/known?patch=P    the open issues for a patch, counted
-// GET    /api/community/bugs/open?patch=P     the open issues themselves, newest first
+// GET    /api/community/bugs/open?patch=P     the open issues themselves, newest first, and the
+//                                             ones fixed lately with the release that fixed them
+// ...    /api/community/bugs/same             "I have this too", see same.js
+//
+// A bug report from patches older than the newest stable release isn't taken: the answer says how
+// to update (releases.js). One about a crash that is on an open issue already becomes a comment
+// there instead of an issue of its own (same.js).
 //
 // A report says which app sent it ("app", instagram when left out) and whether it is a "bug"
 // (when left out) or a "suggestion" ("kind"). The lists take the same two as ?app= and &kind=,
@@ -43,11 +49,14 @@ const DAY = 24 * 3600 * 1000;
 /** Days a report stays on the server after its issue is closed. */
 const KEEP_DAYS = 30;
 const KNOWN_CACHE = 10 * 60 * 1000;
+/** Days an issue counts as fixed lately, and how many of them the app gets. */
+const FIXED_DAYS = 120;
+const FIXED_LISTED = 60;
 const MAX_REPLIES = 300;
 const UA = "southstar21-patches-community";
 const REMOVED = "Removed by the reporter.";
 const REMOVED_TITLE = "Removed by the reporter";
-const OTHER_SETS = ["Piko", "HushGram", "Morphe Patches"];
+const OTHER_SETS = ["Piko", "HushGram", "Morphe Patches", "HushPinterest", "X Swipe Patches", "bin0culars", "Adobo"];
 /** The apps reports come from: what they send, and their label on GitHub. */
 const APPS = {
   instagram: "Instagram",
@@ -56,6 +65,7 @@ const APPS = {
   x: "X",
   youtube: "YouTube",
   pinterest: "Pinterest",
+  chrome: "Chrome",
 };
 /**
  * The two kinds of report. Issue titles on GitHub start with the prefix, as the issue forms'
@@ -181,9 +191,9 @@ function jsonOf(record, field, fallback) {
 // GitHub
 
 /** A request to GitHub's API: the response, or a throw when GitHub can't be reached. */
-function github(method, path, body, timeout) {
+function github(method, path, body, timeout, accept) {
   const headers = {
-    Accept: "application/vnd.github+json",
+    Accept: accept || "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
     "User-Agent": UA,
   };
@@ -274,7 +284,7 @@ function labelName(patch) {
 
 /**
  * The issue's labels: bug or enhancement, "from the app", the app, the patch, and "with Piko",
- * "with HushGram" or "with Morphe Patches".
+ * "with HushGram", "with Morphe Patches" and so on.
  */
 function labelsOf(record) {
   const labels = [KINDS[kindOf(record)].label, "from the app", APPS[appOf(record)]];
@@ -420,6 +430,9 @@ function issueBody(record, shots) {
   return parts.join("\n\n") + "\n";
 }
 
+/** How a crash report starts when it becomes a comment on the issue that has the same crash. */
+const SAME_CRASH = "**The same crash on another phone**\n\n";
+
 /** Width of a screenshot in the issue: four phone screenshots side by side fit GitHub's column. */
 const SHOT_WIDTH = 180;
 
@@ -451,7 +464,8 @@ function publish(app, id) {
     }
     if (record.getString("state") !== "approved" || record.getInt("issue") > 0) return false;
 
-    const labels = labelsOf(record).filter((label) => ensureLabel(app, label));
+    const same = require(`${__hooks}/same.js`).sameCrash(app, record);
+    const labels = same ? [] : labelsOf(record).filter((label) => ensureLabel(app, label));
 
     const names = record.getStringSlice("shots");
     const images = [];
@@ -487,16 +501,27 @@ function publish(app, id) {
 
     // Deleted while its screenshots went out: nothing of it goes public.
     if (!stillThere(app, id)) return false;
-    const res = github("POST", repoPath() + "/issues", {
-      title: KINDS[kindOf(record)].prefix + record.getString("title"),
-      body: issueBody(record, shots),
-      labels: labels,
-    });
-    if (!ok(res) || !res.json || !res.json.number) throw failure("Making the issue", res);
-    noteIssue(app, res.json);
+    let issue, comment = 0;
+    if (same) {
+      const res = github("POST", repoPath() + "/issues/" + same.issue + "/comments", { body: SAME_CRASH + issueBody(record, shots) });
+      if (!ok(res) || !res.json || !res.json.id) throw failure("Adding to the issue", res);
+      issue = same.issue;
+      comment = res.json.id;
+      record.set("url", same.url);
+    } else {
+      const res = github("POST", repoPath() + "/issues", {
+        title: KINDS[kindOf(record)].prefix + record.getString("title"),
+        body: issueBody(record, shots),
+        labels: labels,
+      });
+      if (!ok(res) || !res.json || !res.json.number) throw failure("Making the issue", res);
+      noteIssue(app, res.json);
+      issue = res.json.number;
+      record.set("url", String(res.json.html_url || `https://github.com/${repo()}/issues/${issue}`));
+    }
 
-    record.set("issue", res.json.number);
-    record.set("url", String(res.json.html_url || `https://github.com/${repo()}/issues/${res.json.number}`));
+    record.set("issue", issue);
+    record.set("comment", comment);
     record.set("state", "open");
     record.set("published", new DateTime());
     record.set("error", "");
@@ -507,8 +532,8 @@ function publish(app, id) {
     } finally {
       // Deleted while GitHub made the issue: the issue goes the same way.
       if (!stillThere(app, id)) {
-        removeLater(app, res.json.number);
-        blankIssue(app, res.json.number);
+        removeLater(app, issue, comment);
+        blankIssue(app, issue, comment);
       }
     }
     return stillThere(app, id);
@@ -527,28 +552,42 @@ function stillThere(app, id) {
   return app.countRecords("bug_reports", $dbx.hashExp({ id: id })) > 0;
 }
 
-/** Puts an issue on the list of the ones to blank. It stays there until GitHub says it's done. */
-function removeLater(app, number) {
-  if (!(number > 0) || app.countRecords("issue_removals", $dbx.hashExp({ issue: number }))) return;
+/**
+ * Puts an issue, or a report's comment on one, on the list of the ones to blank. It stays there
+ * until GitHub says it's done.
+ */
+function removeLater(app, number, comment) {
+  const which = { issue: number, comment: comment || 0 };
+  if (!(number > 0) || app.countRecords("issue_removals", $dbx.hashExp(which))) return;
   const row = new Record(app.findCollectionByNameOrId("issue_removals"));
-  row.set("issue", number);
+  row.set("issue", which.issue);
+  row.set("comment", which.comment);
   row.set("tries", 0);
   app.save(row);
 }
 
 /**
- * Replaces a deleted report's issue, title and text, with a line saying so, and closes it. Returns
- * whether GitHub took it; if not, it stays on the list for the cron.
+ * Replaces a deleted report's issue, title and text, with a line saying so, and closes it, or only
+ * its comment when that's what it became. An issue other people's crash reports went to stays open
+ * for them. Returns whether GitHub took it; if not, it stays on the list for the cron.
  */
-function blankIssue(app, number) {
+function blankIssue(app, number, comment) {
   if (!token()) return false;
+  const which = { issue: number, comment: comment || 0 };
   let error = "";
   try {
-    const res = github("PATCH", repoPath() + "/issues/" + number,
-      { title: REMOVED_TITLE, body: REMOVED, state: "closed", state_reason: "not_planned" }, 8);
+    let res;
+    if (which.comment) {
+      res = github("PATCH", repoPath() + "/issues/comments/" + which.comment, { body: REMOVED }, 8);
+    } else {
+      const shared = app.countRecords("bug_reports", $dbx.exp("issue = {:n} AND comment > 0", { n: number })) > 0;
+      res = github("PATCH", repoPath() + "/issues/" + number, shared ? { body: REMOVED + " The same crash on other phones is below." }
+        : { title: REMOVED_TITLE, body: REMOVED, state: "closed", state_reason: "not_planned" }, 8);
+    }
     // 404 and 410: the issue itself was deleted.
     if (ok(res) || res.statusCode === 404 || res.statusCode === 410) {
-      app.db().newQuery("DELETE FROM issue_removals WHERE issue = {:n}").bind({ n: number }).execute();
+      app.db().newQuery("DELETE FROM issue_removals WHERE issue = {:issue} AND comment = {:comment}").bind(which).execute();
+      if (which.comment) return true;
       if (ok(res) && res.json) noteIssue(app, res.json);
       else forgetOpen(app);
       return true;
@@ -557,8 +596,8 @@ function blankIssue(app, number) {
   } catch (err) {
     error = String(err && err.message ? err.message : err);
   }
-  app.db().newQuery("UPDATE issue_removals SET tries = tries + 1, error = {:e}, updated = {:now} WHERE issue = {:n}")
-    .bind({ e: error.substring(0, 300), now: dbTime(Date.now()), n: number }).execute();
+  app.db().newQuery("UPDATE issue_removals SET tries = tries + 1, error = {:e}, updated = {:now} WHERE issue = {:issue} AND comment = {:comment}")
+    .bind(Object.assign({ e: error.substring(0, 300), now: dbTime(Date.now()) }, which)).execute();
   app.logger().error("A deleted report's issue couldn't be blanked yet", "issue", number, "error", error);
   return false;
 }
@@ -826,28 +865,35 @@ function githubLogin(app, user) {
 }
 
 /**
- * Counts this report against the install's reports a day (RATE_PER_DAY). Deleted reports still count: the server
- * remembers when the install sent (in memory only), as well as what's in the table.
+ * Counts one more against what [who] can send a day: [most], or a refusal that says [message].
+ * Deleted ones still count: the server remembers when they sent (in memory only), as well as what
+ * [inTable] counts.
  */
-function takeTurn(app, hash) {
+function takeTurn(app, who, most, message, inTable) {
   const now = Date.now();
-  const inTable = app.countRecords("bug_reports",
-    $dbx.exp("install = {:i} AND created >= {:since}", { i: hash, since: dbTime(now - DAY) }));
+  const there = inTable();
   let allowed = false;
-  app.store().setFunc("bugs:sent:" + hash, (old) => {
+  app.store().setFunc("bugs:sent:" + who, (old) => {
     let times = [];
     try {
       times = JSON.parse(old || "[]").filter((t) => t > now - DAY);
     } catch (_) {
       // Start again.
     }
-    if (Math.max(times.length, inTable) < RATE_PER_DAY) {
+    if (Math.max(times.length, there) < most) {
       times.push(now);
       allowed = true;
     }
     return JSON.stringify(times);
   });
-  if (!allowed) throw new TooManyRequestsError(`You've sent ${RATE_PER_DAY} reports today. Try again tomorrow.`);
+  if (!allowed) throw new TooManyRequestsError(message);
+}
+
+/** A report counts against the install's RATE_PER_DAY. */
+function takeReportsTurn(app, hash) {
+  takeTurn(app, hash, RATE_PER_DAY, `You've sent ${RATE_PER_DAY} reports today. Try again tomorrow.`, () =>
+    app.countRecords("bug_reports",
+      $dbx.exp("install = {:i} AND created >= {:since}", { i: hash, since: dbTime(Date.now() - DAY) })));
 }
 
 /** Undoes the last takeTurn. */
@@ -871,10 +917,14 @@ function create(e) {
   const install = text(data.install || e.request.url.query().get("install"));
   community.checkInstall(install);
   const draft = readDraft(data);
+  // Before it counts as one of today's, and before the screenshots are worked on.
+  const old = draft.kind === "bug" && draft.details.phone
+    ? require(`${__hooks}/releases.js`).outdated(e.app, draft.details.phone.patches) : "";
+  if (old) throw bad(old);
   const sent = readShots(e);
   const hash = require(`${__hooks}/installs.js`).hash(install, "bug_reports");
   room(e.app, sent.length);
-  takeTurn(e.app, hash);
+  takeReportsTurn(e.app, hash);
   let shots = [];
   try {
     shots = require(`${__hooks}/pictures.js`).redraw(e.app, sent);
@@ -973,7 +1023,10 @@ function list(e) {
   const records = e.app.findRecordsByFilter("bug_reports",
     `(${filters.join(" || ")}) && app = {:app}` + (params.kind ? " && kind = {:kind}" : ""), "-created", 100, 0, params);
   // installHeader: the app can leave the id out of the URL from now on.
-  return e.json(200, { items: records.map(reportJSON), installHeader: true });
+  // same: the issues this phone was added to with "I have this too".
+  const same = who.hash ? require(`${__hooks}/same.js`).listFor(e.app,
+    require(`${__hooks}/installs.js`).hash(installOf(e), "same_here"), want.app) : [];
+  return e.json(200, { items: records.map(reportJSON), same: same, installHeader: true });
 }
 
 /** GET /api/community/bugs/{id} (X-Install) */
@@ -987,15 +1040,16 @@ function view(e) {
  */
 function remove(e) {
   const record = ownReport(e);
-  let issue = 0;
+  let issue = 0, comment = 0;
   e.app.runInTransaction((tx) => {
     // Read again: it may have gone to GitHub since.
     const now = tx.findRecordById("bug_reports", record.id);
     issue = now.getInt("issue");
-    removeLater(tx, issue);
+    comment = now.getInt("comment");
+    removeLater(tx, issue, comment);
     tx.delete(now);
   });
-  if (!issue || blankIssue(e.app, issue)) return e.noContent(204);
+  if (!issue || blankIssue(e.app, issue, comment)) return e.noContent(204);
   return e.json(200, {
     deleted: true,
     waiting: 1,
@@ -1057,7 +1111,9 @@ function listed(entry, want) {
   const kind = all ? entry.kind : want.kind;
   const own = all ? kindLabels().concat("from the app") : [KINDS[kind].label, "from the app"];
   const appLabels = Object.keys(APPS).map((a) => APPS[a].toLowerCase());
-  return Object.assign(all ? { app: want.app, kind: kind } : {}, {
+  // A release has a change for it already: "fixedIn" the first one, "fixedStable" the stable one.
+  const fixed = entry.fix ? { fixedIn: entry.fix.first, fixedStable: entry.fix.stable } : {};
+  return Object.assign(all ? { app: want.app, kind: kind } : {}, fixed, {
     number: entry.number,
     title: plainTitle(entry.title, kind).substring(0, 200),
     labels: entry.names.filter((n) => own.indexOf(n) < 0 && appLabels.indexOf(n.toLowerCase()) < 0),
@@ -1142,6 +1198,9 @@ function noteIssue(app, issue) {
 function openIssues(app, kind) {
   const cached = cachedLook(app, kind);
   if (cached && Date.now() - cached.at < KNOWN_CACHE) return cached;
+  // GitHub just didn't answer: not asked again for every request that comes meanwhile.
+  const failed = "bugs:open-failed:" + repo() + ":" + kind;
+  if (Date.now() - (app.store().get(failed) || 0) < 60 * 1000) return cached;
   try {
     const at = Date.now();
     const issues = [];
@@ -1159,6 +1218,7 @@ function openIssues(app, kind) {
     app.store().set(openKey(kind), JSON.stringify(look));
     return look;
   } catch (err) {
+    app.store().set(failed, Date.now());
     app.logger().warn("Known issues couldn't be counted", "error", String(err));
     return cached;
   }
@@ -1180,6 +1240,51 @@ function openFor(app, want, patch) {
     .filter((i) => i.apps.indexOf(want.app) >= 0)
     .filter((i) => !patch || kindLabels().indexOf(patch) >= 0 || i.names.indexOf(patch) >= 0)
     .sort((a, b) => b.number - a.number);
+}
+
+/**
+ * The issues closed lately as done that a release names, of a kind: what somebody on an older version
+ * would report again. Empty when GitHub doesn't answer: the open ones matter more.
+ */
+function fixedIssues(app, kind, fixes) {
+  const key = "bugs:fixed:" + repo() + ":" + kind;
+  let cached = null;
+  try {
+    cached = JSON.parse(app.store().get(key) || "null");
+  } catch (_) {
+    // Looked up again.
+  }
+  if (!cached || Date.now() - cached.at >= KNOWN_CACHE) {
+    try {
+      const res = github("GET", repoPath() +
+        `/issues?state=closed&labels=${KINDS[kind].label}&sort=updated&direction=desc&per_page=100`, undefined, 8);
+      if (!ok(res) || !res.json) throw failure("Listing the fixed issues", res);
+      const issues = [];
+      for (let i = 0; i < res.json.length; i++) {
+        const issue = res.json[i];
+        if (issue.pull_request || text(issue.state_reason) === "not_planned") continue;
+        issues.push(Object.assign(seen(issue, labelNames(issue)), { closed: githubTime(issue.closed_at) }));
+      }
+      cached = { at: Date.now(), issues: issues };
+    } catch (err) {
+      app.logger().warn("Fixed issues couldn't be listed", "error", String(err));
+      // Not asked again for a while either.
+      cached = { at: Date.now(), issues: cached ? cached.issues : [] };
+    }
+    app.store().set(key, JSON.stringify(cached));
+  }
+  const since = new Date(Date.now() - FIXED_DAYS * DAY).toISOString();
+  return cached.issues.filter((i) => fixes[i.number] && i.closed >= since);
+}
+
+/** The app's issues fixed lately, newest first. */
+function fixedFor(app, want, fixes) {
+  const found = {};
+  for (const kind of want.kind === "all" ? Object.keys(KINDS) : [want.kind]) {
+    for (const i of fixedIssues(app, kind, fixes)) if (!found[i.number]) found[i.number] = Object.assign({ kind: kind }, i);
+  }
+  return Object.keys(found).map((n) => found[n]).filter((i) => i.apps.indexOf(want.app) >= 0)
+    .sort((a, b) => b.number - a.number).slice(0, FIXED_LISTED);
 }
 
 /**
@@ -1218,17 +1323,22 @@ function known(e) {
 
 /**
  * GET /api/community/bugs/open?patch=P&app=A&kind=K: the open issues themselves, newest first,
- * from the same look at GitHub as the count. Public on GitHub already. "kinds", "apps" and
- * "themes" tell the app what this server takes: an older one sends none of them.
+ * from the same look at GitHub as the count, and the ones fixed lately. Public on GitHub already.
+ * "kinds", "apps" and "themes" tell the app what this server takes, "same" that it takes "I have
+ * this too": an older one sends none of them.
  */
 function openList(e) {
   const want = wanted(e);
   const patch = labelName(e.request.url.query().get("patch"));
   const issues = openFor(e.app, want, patch);
   if (!issues) return e.json(502, NO_ANSWER);
+  const fixes = require(`${__hooks}/releases.js`).fixes(e.app);
+  const withFix = (i) => listed(fixes[i.number] ? Object.assign({ fix: fixes[i.number] }, i) : i, want);
   return e.json(200, Object.assign({
     total: issues.length,
-    items: issues.slice(0, OPEN_LISTED).map((i) => listed(i, want)),
+    items: issues.slice(0, OPEN_LISTED).map(withFix),
+    fixed: fixedFor(e.app, want, fixes).filter((i) => !issues.some((o) => o.number === i.number)).map(withFix),
+    same: true,
     url: knownURL(want, patch),
   }, takes()));
 }
@@ -1305,19 +1415,48 @@ function onComment(app, p) {
   return changed;
 }
 
+/** What the issue form's "Patches version" says, or "". */
+function formVersion(body) {
+  const m = text(body).match(/^### Patches version\s*\n\s*([^\n\r]+)/m);
+  const v = m ? m[1].match(/\d+\.\d+\.\d+(?:-dev\.\d+)?/i) : null;
+  return v ? "v" + v[0] : "";
+}
+
+/**
+ * A bug from GitHub's own form about patches that are older than the newest stable release gets one
+ * comment with how to update. Nothing else happens to it: it stays open.
+ */
+function tellOutdated(app, issue) {
+  if (!token() || fromBot(issue.user) || issue.pull_request) return;
+  const names = labelNames(issue);
+  if (names.indexOf("from the app") >= 0 || names.indexOf(KINDS.bug.label) < 0) return;
+  const releases = require(`${__hooks}/releases.js`);
+  const version = formVersion(issue.body);
+  const stable = version ? releases.newestStable(app) : "";
+  if (!stable || !releases.older(version, stable)) return;
+  // GitHub can send the same event again.
+  const key = "bugs:told:" + issue.number;
+  const mark = $security.randomString(16);
+  if (app.store().getOrSet(key, () => mark) !== mark) return;
+  try {
+    const res = github("POST", repoPath() + "/issues/" + issue.number + "/comments", {
+      body: `This was reported with patches ${version}, and ${stable} is the newest version, so it may be fixed already.\n\n` +
+        `${releases.HOW}\n\nDoes it still happen after that? Say so here, with the new version. ` +
+        "If not, you can close this.\n",
+    }, 8);
+    if (!ok(res)) throw failure("Commenting", res);
+  } catch (err) {
+    app.logger().warn("An outdated report couldn't be told so", "issue", issue.number, "error", String(err));
+  }
+}
+
 /** A published release: every "#N" in its notes marks issue N as fixed in that release. */
 function onRelease(app, p) {
   if (p.action !== "published" || !p.release) return 0;
   const tag = line(p.release.tag_name).substring(0, 60);
   if (!tag) return 0;
-  const seen = {};
-  const re = /(^|[^\w&/#])#(\d+)\b/g;
-  let m;
   let changed = 0;
-  while ((m = re.exec(text(p.release.body))) !== null) {
-    const n = parseInt(m[2], 10);
-    if (seen[n]) continue;
-    seen[n] = true;
+  for (const n of require(`${__hooks}/releases.js`).named(p.release.body)) {
     for (const record of reportsWithIssue(app, n)) {
       record.set("fixed_in", tag);
       app.save(record);
@@ -1354,9 +1493,16 @@ function webhook(e) {
       noteIssue(e.app, p.issue);
     }
   }
-  if (event === "issues") changed = onIssue(e.app, p);
-  else if (event === "issue_comment") changed = onComment(e.app, p);
-  else if (event === "release") changed = onRelease(e.app, p);
+  if (event === "issues") {
+    changed = onIssue(e.app, p);
+    require(`${__hooks}/same.js`).onIssue(e.app, p);
+    if (p.action === "opened") tellOutdated(e.app, p.issue || {});
+  } else if (event === "issue_comment") {
+    changed = onComment(e.app, p);
+  } else if (event === "release") {
+    if (p.release) require(`${__hooks}/releases.js`).changed(e.app, p.action, p.release);
+    changed = onRelease(e.app, p);
+  }
   return e.json(200, { changed: changed });
 }
 
@@ -1383,8 +1529,9 @@ function afterUpdate(app, record) {
 function retry(app) {
   if (!token()) return;
   for (const row of app.findRecordsByFilter("issue_removals", "id != ''", "tries,created", 20, 0)) {
-    blankIssue(app, row.getInt("issue"));
+    blankIssue(app, row.getInt("issue"), row.getInt("comment"));
   }
+  require(`${__hooks}/same.js`).retry(app);
   const waiting = app.findRecordsByFilter("bug_reports", "state = 'approved' && issue = 0", "created", 10, 0);
   for (const record of waiting) publish(app, record.id);
 }
@@ -1394,6 +1541,7 @@ function cleanup(app) {
   const cut = dbTime(Date.now() - KEEP_DAYS * DAY);
   const old = app.findRecordsByFilter("bug_reports", "closed != '' && closed < {:cut}", "closed", 500, 0, { cut: cut });
   for (const record of old) app.delete(record);
+  require(`${__hooks}/same.js`).cleanup(app);
   // And the remembered send times (takeTurn) older than a day.
   const store = app.store();
   const keys = store.keys();
@@ -1411,17 +1559,18 @@ function cleanup(app) {
 /** An account's published reports, before the account (and with it the reports) goes. */
 function issuesOf(app, userId) {
   return app.findRecordsByFilter("bug_reports", "user = {:u} && issue > 0", "", 0, 0, { u: userId })
-    .map((r) => r.getInt("issue"));
+    .map((r) => ({ issue: r.getInt("issue"), comment: r.getInt("comment") }));
 }
 
 /** Blanks as many as fit in a few seconds, so the app isn't kept waiting; the cron does the rest. */
-function blankIssues(app, numbers) {
+function blankIssues(app, all) {
   const until = Date.now() + 5000;
-  for (const n of numbers) if (Date.now() < until) blankIssue(app, n);
+  for (const i of all) if (Date.now() < until) blankIssue(app, i.issue, i.comment);
 }
 
 module.exports = {
-  KINDS, kindOf, appOf, takes,
+  KINDS, APPS, UNKNOWN_APP, NO_ANSWER, kindOf, appOf, takes,
+  github, ok, repo, repoPath, knownURL, token, oneOf, wanted, openFor, plainTitle, takeTurn, dbTime, installOf, jsonOf,
   create, list, view, remove, known, openList, webhook, prepareUpdate, afterUpdate, retry, cleanup, issuesOf, removeLater,
   blankIssues, userOf, issueBody, labelsOf, reportJSON, publish, iso, imageType,
 };
