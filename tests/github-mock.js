@@ -27,6 +27,14 @@ function start() {
     lagNew: false,
     hidden: new Set(),
     next: 57,
+    /** As GitHub lists them: {tag_name, prerelease, draft, body, published_at}. */
+    releases: [],
+    failReleases: false,
+    /** patches-list.json at a tag. */
+    patches: {},
+    /** By id: {id, issue, body}. */
+    comments: new Map(),
+    nextComment: 9000,
   };
 
   const server = http.createServer((req, res) => {
@@ -95,10 +103,33 @@ function start() {
         Object.assign(issue, json());
         return send(200, issue);
       }
+      if (req.method === "GET" && path === base + "/releases") {
+        return state.failReleases ? send(503, { message: "Service unavailable" }) : send(200, state.releases);
+      }
+      if (req.method === "GET" && path === base + "/contents/patches-list.json") {
+        const list = state.patches[url.searchParams.get("ref")];
+        return list ? send(200, list) : send(404, { message: "Not Found" });
+      }
+      if (req.method === "POST" && (m = path.match(/\/issues\/(\d+)\/comments$/))) {
+        if (state.failEdits) return send(502, { message: "Bad gateway" });
+        const comment = { id: state.nextComment++, issue: Number(m[1]), body: json().body };
+        state.comments.set(comment.id, comment);
+        return send(201, comment);
+      }
+      if ((m = path.match(/\/issues\/comments\/(\d+)$/))) {
+        if (state.failEdits) return send(502, { message: "Bad gateway" });
+        const comment = state.comments.get(Number(m[1]));
+        if (!comment) return send(404, { message: "Not Found" });
+        if (req.method === "DELETE") {
+          state.comments.delete(comment.id);
+          return send(204);
+        }
+        return send(200, Object.assign(comment, json()));
+      }
       if (req.method === "GET" && path === base + "/issues") {
         const want = (url.searchParams.get("labels") || "").split(",").filter((l) => l);
         const page = Number(url.searchParams.get("page") || "1");
-        const open = [...state.issues.values()].filter((i) => i.state === "open" && !state.hidden.has(i.number) &&
+        const open = [...state.issues.values()].filter((i) => i.state === (url.searchParams.get("state") || "open") && !state.hidden.has(i.number) &&
           want.every((l) => (i.labels || []).includes(l)));
         // GitHub lists labels as objects.
         return send(200, page > 1 ? [] : open.map((i) => Object.assign({}, i, { labels: (i.labels || []).map((name) => ({ name })) })));

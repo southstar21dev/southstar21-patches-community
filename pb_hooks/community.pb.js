@@ -73,7 +73,7 @@ onRecordAfterDeleteSuccess((e) => {
 onRecordDeleteRequest((e) => {
   const bugs = require(`${__hooks}/bugs.js`);
   const issues = bugs.issuesOf(e.app, e.record.id);
-  for (const n of issues) bugs.removeLater(e.app, n);
+  for (const i of issues) bugs.removeLater(e.app, i.issue, i.comment);
   if (issues.length) e.requestEvent.response.header().set("X-Issues-To-Blank", String(issues.length));
   e.next();
   bugs.blankIssues(e.app, issues);
@@ -113,6 +113,13 @@ routerAdd("GET", "/api/community/bugs", (e) => require(`${__hooks}/bugs.js`).lis
 
 routerAdd("GET", "/api/community/bugs/known", (e) => require(`${__hooks}/bugs.js`).known(e));
 routerAdd("GET", "/api/community/bugs/open", (e) => require(`${__hooks}/bugs.js`).openList(e));
+
+// "I have this too", instead of one more report: see same.js.
+
+routerAdd("GET", "/api/community/bugs/same", (e) => require(`${__hooks}/same.js`).list(e));
+routerAdd("DELETE", "/api/community/bugs/same", (e) => require(`${__hooks}/same.js`).removeAll(e));
+routerAdd("POST", "/api/community/bugs/same/{issue}", (e) => require(`${__hooks}/same.js`).add(e));
+routerAdd("DELETE", "/api/community/bugs/same/{issue}", (e) => require(`${__hooks}/same.js`).remove(e));
 
 routerAdd("GET", "/api/community/bugs/{id}", (e) => require(`${__hooks}/bugs.js`).view(e));
 
@@ -162,6 +169,14 @@ routerAdd("POST", "/api/community/review/bugs/{id}", (e) => require(`${__hooks}/
 routerAdd("GET", "/review/bug/{id}", (e) => require(`${__hooks}/review.js`).bugPreview(e));
 
 routerAdd("GET", "/review/bug/{id}/shot/{n}", (e) => require(`${__hooks}/review.js`).bugShot(e));
+
+// The newest releases and how each app is doing: see releases.js, and the same as a page in status-page.js.
+
+routerAdd("GET", "/api/community/status", (e) => require(`${__hooks}/releases.js`).status(e));
+
+routerAdd("GET", "/status", (e) => require(`${__hooks}/status-page.js`).index(e));
+
+routerAdd("GET", "/status/{app}", (e) => require(`${__hooks}/status-page.js`).page(e));
 
 // Health status messages: see health.js. Read by the app, written from my tracker app.
 

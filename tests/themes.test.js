@@ -285,7 +285,8 @@ test("the marker, on an answer that needs no GitHub", async () => {
   const top = (await call(s, "GET", "/api/community/top?apps=reddit")).json;
   assert.deepStrictEqual(Object.keys(top).sort(), ["apps", "items", "kinds", "period", "themes"]);
   assert.deepStrictEqual(top.kinds, ["bug", "suggestion"]);
-  assert.deepStrictEqual(top.apps, APPS);
+  // Reports come from Chrome too, which has no themes.
+  assert.deepStrictEqual(top.apps, [...APPS, "chrome"]);
   assert.deepStrictEqual([...top.themes].sort(), [...APPS].sort());
 });
 

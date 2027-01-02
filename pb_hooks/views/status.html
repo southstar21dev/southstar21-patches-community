@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{if .one}}{{.title}}: how the patches are doing{{else}}{{.title}}{{end}}</title>
+<meta name="description" content="The newest version, the app version it is made for, and what is known to be broken.">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="data:,">
+<style>
+  :root { --page: #07070A; --card: #17171C; --ink: #fff; --soft: #AEAEB2; --line: #2C2C33; --link: #4DA3FF; --good: #30D158; --bad: #FF9F0A; }
+  @media (prefers-color-scheme: light) {
+    :root { --page: #F4F4F7; --card: #fff; --ink: #0B0B0F; --soft: #5F5F67; --line: #E4E4EA; --link: #0066CC; --good: #1E8E3E; --bad: #B25E00; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 28px 20px 48px; }
+  a { color: var(--link); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .top { font-size: 14px; font-weight: 600; color: var(--soft); }
+  h1 { font-size: 30px; line-height: 1.15; letter-spacing: -.5px; margin: 14px 0 6px; text-wrap: balance; }
+  h2 { font-size: 15px; margin: 28px 4px 8px; }
+  p { margin: 0; }
+  .state { display: flex; align-items: center; gap: 9px; font-weight: 600; }
+  .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--bad); }
+  .dot.good { background: var(--good); }
+  .card { background: var(--card); border-radius: 18px; overflow: hidden; }
+  .row { display: block; padding: 13px 16px; color: inherit; }
+  .row + .row { border-top: 1px solid var(--line); }
+  a.row:hover { text-decoration: none; background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  .row b { display: block; font-weight: 600; }
+  .row span { display: block; font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
+  .split { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+  .note { font-size: 14px; color: var(--soft); margin: 10px 4px 0; }
+</style>
+</head>
+<body>
+<main>
+{{if .one}}{{with .app}}
+  <a class="top" href="/status">All apps</a>
+  <h1>{{.name}}</h1>
+  <p class="state"><i class="dot{{if .good}} good{{end}}"></i>{{.says}}</p>
+
+  <h2>Newest version</h2>
+  <div class="card">
+    {{if .version}}<div class="row"><b>{{.version}}</b><span>{{.date}}</span></div>{{end}}
+    {{if .madeFor}}<div class="row"><b>Made for {{.madeFor}}</b><span>Pick this version in Morphe Manager when it asks.</span></div>
+    {{else if .notYet}}<div class="row"><b>Not in {{.version}} yet</b><span>So far only in the version being tested.</span></div>{{end}}
+    {{if .testing}}<div class="row"><b>Being tested: {{.testing}}</b><span>For those who picked pre-releases in Morphe Manager.</span></div>{{end}}
+  </div>
+
+  {{if .health}}<h2>What I know about</h2>
+  <div class="card">{{range .health}}
+    <div class="row"><b>{{.title}}: {{.about}}</b><span>{{.text}}</span></div>{{end}}
+  </div>{{end}}
+
+  {{if .coming}}<h2>Coming with the next update</h2>
+  <div class="card">{{range .coming}}
+    <div class="row">{{if .part}}<b>{{.part}}</b>{{end}}<span>{{.text}}</span></div>{{end}}
+  </div>{{end}}
+
+  <h2>Something else wrong?</h2>
+  <div class="card">
+    <div class="row"><b>Update first</b><span>{{$.how}}</span></div>
+    {{if .bugs}}<a class="row" href="{{.bugsURL}}"><b>{{.bugs}}</b><span>See whether yours is there already</span></a>{{end}}
+  </div>
+{{end}}{{else}}
+  <a class="top" href="{{.repo}}">southstar21 Patches</a>
+  <h1>{{.title}}</h1>
+  {{if .version}}<p>{{.version}} is the newest version, from {{.date}}.{{if .testing}} {{.testing}} is being tested.{{end}}</p>{{end}}
+  <h2>Apps</h2>
+  <div class="card">{{range .apps}}
+    <a class="row split" href="{{.url}}"><div><b>{{.name}}</b><span>{{if .madeFor}}Made for {{.madeFor}}{{else if .notYet}}Being tested, not in {{.version}} yet{{end}}</span></div>
+      <i class="dot{{if .good}} good{{end}}" title="{{.says}}"></i></a>{{end}}
+  </div>
+  <p class="note">Green: nothing known to be broken. Orange: a known issue, listed on the app's page.</p>
+{{end}}
+</main>
+</body>
+</html>

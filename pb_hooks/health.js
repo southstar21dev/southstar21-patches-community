@@ -3,16 +3,18 @@
 // next to the patch. Only messages: nothing in the app is switched off by one. The collection is
 // in pb_migrations/1765400000_health_status.js.
 //
-// GET    /api/community/health                 the messages switched on, for anyone. The app
+// GET    /api/community/health                 Instagram's messages switched on, for anyone. The app
 //                                              sends nothing with it and picks the ones for its
 //                                              Instagram build itself (min_build, max_build).
+//                                              Every app's come with its status: see releases.js.
 //
 // From my tracker app, with the review key (X-Review-Key, see review.js):
 //
 // GET    /api/community/review/health          every message, on or off, and the parts to pick
 //                                              from, grouped by patch
 // POST   /api/community/review/health          a new message: {"patch", "part", "level",
-//                                              "message", "min_build", "max_build", "active"}
+//                                              "message", "min_build", "max_build", "active",
+//                                              "app"}: Instagram when it names none
 // POST   /api/community/review/health/{id}     changes to one: only the fields sent change
 // DELETE /api/community/review/health/{id}     deletes one
 
@@ -62,6 +64,7 @@ function iso(dt) {
 function item(r) {
   return {
     id: r.id,
+    app: r.getString("app") || "instagram",
     patch: r.getString("patch"),
     part: r.getString("part"),
     level: r.getString("level"),
@@ -77,13 +80,18 @@ function all(app, filter) {
   return app.findRecordsByFilter("health_status", filter || "id != ''", "patch,part,-updated", 500, 0);
 }
 
-/** GET /api/community/health: the messages switched on, by patch and part. */
-function list(e) {
-  const items = all(e.app, "active = true").map((r) => {
-    const i = item(r);
+/** An app's messages that are switched on, by patch and part. */
+function forApp(app, of) {
+  return all(app, "active = true").map(item).filter((i) => i.app === of).map((i) => {
     delete i.active;
+    delete i.app;
     return i;
   });
+}
+
+/** GET /api/community/health: what Instagram's menu asked for before the others had any. */
+function list(e) {
+  const items = forApp(e.app, "instagram");
   // Short enough that a message switched off is gone from phones soon.
   e.response.header().set("Cache-Control", "public, max-age=300");
   return e.json(200, { items: items });
@@ -122,6 +130,7 @@ function build(v, name) {
 
 /** Sets on {@code record} the fields {@code body} sends, checked. */
 function apply(record, body) {
+  if ("app" in body) record.set("app", text(body.app));
   if ("patch" in body) record.set("patch", line(body.patch));
   if ("part" in body) record.set("part", line(body.part));
   if ("level" in body) record.set("level", text(body.level));
@@ -133,6 +142,8 @@ function apply(record, body) {
   const patch = record.getString("patch");
   const part = record.getString("part");
   const message = record.getString("message");
+  const apps = require(`${__hooks}/releases.js`).appNames().map((n) => n[0]);
+  if (apps.indexOf(record.getString("app")) < 0) throw new BadRequestError("Pick an app: " + apps.sort().join(", ") + ".");
   if (!patch) throw new BadRequestError("Name the patch.");
   if (patch.length > MAX_PATCH) throw new BadRequestError(`The patch's name is longer than ${MAX_PATCH} characters.`);
   if (part.length > MAX_PART) throw new BadRequestError(`The part's name is longer than ${MAX_PART} characters.`);
@@ -158,6 +169,7 @@ function create(e) {
   const body = e.requestInfo().body || {};
   const record = new Record(e.app.findCollectionByNameOrId("health_status"));
   if (!("level" in body)) body.level = "info";
+  if (!("app" in body)) body.app = "instagram";
   apply(record, body);
   e.app.save(record);
   return e.json(200, item(e.app.findRecordById("health_status", record.id)));
@@ -179,4 +191,4 @@ function remove(e) {
   return e.noContent(204);
 }
 
-module.exports = { LEVELS, FEATURES, list, reviewList, create, update, remove };
+module.exports = { LEVELS, FEATURES, forApp, list, reviewList, create, update, remove };

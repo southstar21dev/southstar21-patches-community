@@ -25,10 +25,13 @@ let quick;
 const dirs = [];
 const servers = [];
 
+/** One after the other, in a range no other test file uses: two servers never get the same. */
+let nextPort = 26000 + 50 * Math.floor(Math.random() * 40);
+
 async function startServer(extra) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "community-bugs-"));
   dirs.push(dir);
-  const port = 19000 + Math.floor(Math.random() * 2000);
+  const port = nextPort++;
   const url = `http://127.0.0.1:${port}`;
   const env = Object.assign({}, process.env, {
     DASHBOARD: "on",
@@ -116,7 +119,7 @@ function report(extra) {
     title: "Bar flickers when I open Reels",
     what: "The bar flashes white for a moment every time I tap Reels. It should stay glass.",
     steps: "1. Open the home feed\n2. Tap Reels\n3. The bar flashes white",
-    phone: { app: "Instagram 457.0.0.55.73", patches: "v1.7.0-dev.9", model: "Samsung Galaxy S26 Ultra", android: "Android 16" },
+    phone: { app: "Instagram 457.0.0.55.73", patches: "v1.8.0-dev.9", model: "Samsung Galaxy S26 Ultra", android: "Android 16" },
     settings: [["Style", "Liquid Glass"], ["Frost", "62"], ["Tabs", "Home | Reels"]],
     patches: ["Liquid Glass", "Conscious gate"],
     others: [
@@ -372,7 +375,7 @@ test("approved in the dashboard: the issue goes out with labels, body and screen
     "### Phone",
     "",
     "Instagram 457.0.0.55.73",
-    "Patches v1.7.0-dev.9",
+    "Patches v1.8.0-dev.9",
     "Samsung Galaxy S26 Ultra, Android 16",
     "",
     "<details>",
@@ -796,7 +799,8 @@ test("known issues: counted from GitHub, cached for 10 minutes", async () => {
   // The list itself, from the same look.
   const list = await call(pb, "GET", "/api/community/bugs/open?patch=Navigation%20bar");
   assert.strictEqual(list.status, 200, list.text);
-  assert.strictEqual(github.state.requests.length, asked, "the list comes from the same look");
+  assert.deepStrictEqual(github.state.requests.slice(asked).filter((r) => r.path.endsWith("/issues") && /state=open/.test(r.query)), [],
+    "the list comes from the same look");
   assert.strictEqual(list.json.total, open);
   assert.strictEqual(list.json.items.length, open);
   const item = list.json.items[0];
@@ -897,7 +901,7 @@ test("an @name in a report doesn't notify anyone on GitHub", async () => {
 // Every app, and suggestions
 
 const APPS = { instagram: "Instagram", youtubemusic: "YouTube Music", reddit: "Reddit", x: "X", youtube: "YouTube",
-  pinterest: "Pinterest" };
+  pinterest: "Pinterest", chrome: "Chrome" };
 
 /** A suggestion as an app sends it. */
 function suggestion(extra) {
@@ -1094,7 +1098,7 @@ test("the lists: without the new queries as before, with them every app and kind
   for (const route of ["/api/community/bugs", `/api/community/bugs?install=${mine}`]) {
     const list = await call(fresh, "GET", route, header(mine));
     assert.deepStrictEqual(list.json.items.map((r) => r.id), [bug.id], route);
-    assert.deepStrictEqual(Object.keys(list.json).sort(), ["installHeader", "items"]);
+    assert.deepStrictEqual(Object.keys(list.json).sort(), ["installHeader", "items", "same"]);
   }
   const both = await call(fresh, "GET", "/api/community/bugs?kind=all", header(mine));
   assert.deepStrictEqual(both.json.items.map((r) => [r.id, r.kind]), [[wish.id, "suggestion"], [bug.id, "bug"]]);
@@ -1238,10 +1242,12 @@ test("the migration: reports already there become Instagram bugs, and it goes ba
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "community-migrate-"));
   dirs.push(dir);
   const added = "1798416000_report_apps.js";
+  // Needs the one above, so it comes later here too.
+  const later = "1798848000_report_checks.js";
   const migrations = path.join(dir, "pb_migrations");
   fs.cpSync(path.join(ROOT, "pb_migrations"), migrations, { recursive: true });
-  fs.rmSync(path.join(migrations, added));
-  const port = 21000 + Math.floor(Math.random() * 2000);
+  for (const name of [added, later]) fs.rmSync(path.join(migrations, name));
+  const port = nextPort++;
   const url = `http://127.0.0.1:${port}`;
   const env = Object.assign({}, process.env, { DASHBOARD: "on", APP_URL: url, RATE_LIMITS: "off", GITHUB_TOKEN: "" });
   // The hooks as they are: only the data comes from before.
@@ -1328,4 +1334,322 @@ test("Morphe Patches beside them, like Piko and HushGram", async () => {
   } finally {
     github.state.refuseLabels = new Set();
   }
+});
+
+// -------------------------------------------------------------------
+// Fewer reports about the same thing, and none about old versions
+
+/** Releases as GitHub lists them, newest first, with notes as the release script writes them. */
+function releases(...list) {
+  return list.map(([tag, body, day]) => ({
+    tag_name: tag, prerelease: tag.includes("-"), draft: false, body: body || "",
+    published_at: `${day || "2026-12-29"}T10:00:00Z`, html_url: `https://github.com/${mock.REPO}/releases/tag/${tag}`,
+  }));
+}
+
+const ref = (n) => `([0ab2e4d](https://github.com/${mock.REPO}/commit/0ab2e4d8e8a6a7bc19)), refs [#${n}](https://github.com/${mock.REPO}/issues/${n})`;
+const NOTES_2 = `## [2.0.0](https://github.com/${mock.REPO}/compare/v1.9.0...v2.0.0) (2026-12-29)
+
+### 🐛 Bug Fixes
+
+* **Instagram - Liquid Glass:** Reels captions stay, and chats keep their glass ${ref(700)}, refs [#701](https://github.com/${mock.REPO}/issues/701)
+* **YouTube Music:** The player opens smoothly by @Alfiefe10 ${ref(702)}
+* **YouTube - Navigation bar:** Keep the frosted edge ${ref(703)}
+* 2.0.0 works in every app again
+
+### ✨ New Features
+
+* **Instagram:** A sheet for the **Download** button
+`;
+
+/** A server of its own, with GitHub as given. */
+async function withReleases(list, env) {
+  github.state.issues.clear();
+  github.state.comments.clear();
+  github.state.releases = list;
+  return startServer(Object.assign({ BUG_REVIEW: "off" }, env));
+}
+
+const onVersion = (patches, extra) => Object.assign({ app: "Instagram 460.0.0.45.74", patches, model: "Galaxy S26 Ultra",
+  android: "Android 16" }, extra);
+
+/** An issue there already, by hand or from the form. */
+function issueThere(number, title, more) {
+  const issue = Object.assign({ number, state: "open", state_reason: null, labels: ["bug", "Instagram"], title, body: "It broke.",
+    html_url: `https://github.com/${mock.REPO}/issues/${number}` }, more);
+  github.state.issues.set(number, issue);
+  return issue;
+}
+
+/** The comments on an issue, as GitHub has them. */
+const commentsOn = (number) => [...github.state.comments.values()].filter((c) => c.issue === number).map((c) => c.body);
+
+test("a report from patches older than the newest stable release isn't taken, and says how to update", async () => {
+  const s = await withReleases(releases(["v2.1.0-dev.3"], ["v2.0.0", NOTES_2], ["v2.0.0-dev.9"], ["v1.9.0"]));
+  try {
+    const who = install();
+    const send = (patches, extra) => sendReport(s, report(Object.assign({ install: who, phone: onVersion(patches) }, extra)));
+    for (const old of ["v1.9.0", "1.9.0", "v2.0.0-dev.9", "v0.3.1"]) {
+      const res = await send(old);
+      assert.strictEqual(res.status, 400, old);
+      assert.match(res.json.message, new RegExp(`^You have patches v${old.replace("v", "").replace(/\./g, "\\.")} and v2\\.0\\.0 is out`));
+      assert.match(res.json.message, /Open Morphe Manager, .* Send this report again\.$/);
+    }
+    // Refused ones don't count, and suggestions are taken from any version.
+    assert.strictEqual((await send("v2.0.0")).status, 200);
+    assert.strictEqual((await send("v2.1.0-dev.1")).status, 200, "a pre-release newer than the stable one");
+    assert.strictEqual((await sendReport(s, suggestion({ install: who, phone: onVersion("v1.0.0") }))).status, 200);
+    // No version, or one that doesn't read: taken.
+    assert.strictEqual((await sendReport(s, report({ phone: null }))).status, 200);
+    assert.strictEqual((await sendReport(s, report({ phone: onVersion("a build of my own") }))).status, 200);
+
+    // A new stable release counts as soon as GitHub says so, whether or not its list has it yet.
+    await hook(s, "release", { action: "published", repository, release: releases(["v2.1.0"])[0] });
+    assert.match((await sendReport(s, report({ phone: onVersion("v2.0.0") }))).json.message, /v2\.1\.0 is out/);
+    assert.strictEqual((await sendReport(s, report({ phone: onVersion("v2.1.0") }))).status, 200);
+  } finally {
+    github.state.releases = [];
+  }
+});
+
+test("GitHub not answering about releases keeps nobody from reporting, and isn't asked each time", async () => {
+  github.state.failReleases = true;
+  try {
+    const s = await withReleases([]);
+    const asked = () => github.state.requests.filter((r) => r.path.endsWith("/releases")).length;
+    const before = asked();
+    for (let i = 0; i < 3; i++) assert.strictEqual((await sendReport(s, report({ phone: onVersion("v0.1.0") }))).status, 200);
+    assert.strictEqual(asked(), before + 1);
+    const status = await call(s, "GET", "/api/community/status?app=x");
+    assert.deepStrictEqual([status.status, status.json.stable, status.json.releases], [200, "", []]);
+  } finally {
+    github.state.failReleases = false;
+  }
+});
+
+test("the status: newest versions, what changed in one app, and its own health messages", async () => {
+  github.state.patches["v2.0.0"] = { patches: [
+    { name: "A", compatiblePackages: [{ packageName: "com.instagram.android", targets: [{ version: "460.0.0.45.74" }, { version: null }] }] },
+    { name: "B", compatiblePackages: [{ packageName: "com.google.android.apps.youtube.music", targets: [{ version: "9.51.51" }, { version: "9.40.51" }] }] },
+  ] };
+  const s = await withReleases(releases(["v2.1.0-dev.1", "", "2027-01-01"], ["nightly"], ["v2.0.0", NOTES_2]));
+  const key = { "X-Review-Key": REVIEW_KEY };
+  const write = (body) => call(s, "POST", "/api/community/review/health", { headers: key, body });
+  const mine = { patch: "Navigation bar", level: "known_issue", message: "The bar hides too early.", active: true };
+  assert.strictEqual((await write(mine)).json.app, "instagram");
+  assert.strictEqual((await write(Object.assign({ app: "youtube" }, mine, { message: "YouTube's is fine." }))).json.app, "youtube");
+  assert.strictEqual((await write(Object.assign({ app: "tiktok" }, mine))).status, 400);
+
+  const ig = (await call(s, "GET", "/api/community/status")).json;
+  assert.deepStrictEqual([ig.app, ig.stable, ig.newest, ig.supported], ["instagram", "v2.0.0", "v2.1.0-dev.1", ["460.0.0.45.74"]]);
+  assert.deepStrictEqual(ig.releases.map((r) => [r.version, r.pre, r.date]),
+    [["v2.1.0-dev.1", true, "2027-01-01T10:00:00Z"], ["v2.0.0", false, "2026-12-29T10:00:00Z"]]);
+  assert.deepStrictEqual(ig.releases[1].notes, [
+    { part: "Liquid Glass", kind: "fix", text: "Reels captions stay, and chats keep their glass", issues: [700, 701] },
+    { part: "", kind: "fix", text: "2.0.0 works in every app again", issues: [] },
+    { part: "", kind: "feature", text: "A sheet for the Download button", issues: [] },
+  ]);
+  assert.deepStrictEqual(ig.health.map((h) => h.message), [mine.message]);
+  const music = (await call(s, "GET", "/api/community/status?app=youtubemusic")).json;
+  assert.deepStrictEqual(music.releases[1].notes.map((n) => n.text),
+    ["The player opens smoothly by @Alfiefe10", "2.0.0 works in every app again"]);
+  assert.deepStrictEqual([music.supported, music.health], [["9.51.51", "9.40.51"], []]);
+  // Instagram's menu from before asks without an app, and gets only its own.
+  assert.deepStrictEqual((await call(s, "GET", "/api/community/health")).json.items.map((h) => h.message), [mine.message]);
+  assert.strictEqual((await call(s, "GET", "/api/community/status?app=tiktok")).status, 400);
+});
+
+test("the open list says what is fixed already, and in which release", async () => {
+  const closedAt = new Date().toISOString();
+  const s = await withReleases(releases(["v2.1.0-dev.1", `* **Instagram:** Another go ${ref(700)}, and ${ref(704)}`], ["v2.0.0", NOTES_2]));
+  issueThere(700, "bug: Captions are gone");
+  issueThere(701, "bug: Chats lose their glass", { state: "closed", state_reason: "completed", closed_at: closedAt });
+  issueThere(702, "bug: The player stutters", { state: "closed", labels: ["bug", "YouTube Music"], closed_at: closedAt });
+  issueThere(704, "bug: The seek bar jumps", { state: "closed", closed_at: closedAt });
+  issueThere(705, "bug: Closed without a fix", { state: "closed", closed_at: closedAt });
+  issueThere(706, "bug: Still there");
+  issueThere(707, "Removed by the reporter", { state: "closed", state_reason: "not_planned", closed_at: closedAt });
+  const list = (await call(s, "GET", "/api/community/bugs/open")).json;
+  assert.strictEqual(list.same, true);
+  // Named again after the stable release: it came back, and that fix isn't in a stable one yet.
+  assert.deepStrictEqual(list.items.map((i) => [i.number, i.fixedIn, i.fixedStable]),
+    [[706, undefined, undefined], [700, "v2.1.0-dev.1", ""]]);
+  assert.deepStrictEqual(list.fixed.map((i) => [i.number, i.title, i.fixedIn, i.fixedStable]),
+    [[704, "The seek bar jumps", "v2.1.0-dev.1", ""], [701, "Chats lose their glass", "v2.0.0", "v2.0.0"]]);
+});
+
+test("I have this too: one comment per issue, changed as phones come and go", async () => {
+  const s = await withReleases(releases(["v2.0.0"]));
+  issueThere(800, "bug: The bar hides");
+  const same = (who, n, phone, app) => call(s, "POST", `/api/community/bugs/same/${n}`,
+    { body: { install: who, app: app || "instagram", phone } });
+  const own = (who) => ({ headers: { "X-Install": who } });
+  const a = install(), b = install();
+  const first = await same(a, 800, onVersion("v2.0.0"));
+  assert.strictEqual(first.status, 200, first.text);
+  assert.deepStrictEqual([first.json.issue, first.json.title, first.json.state, first.json.url],
+    [800, "The bar hides", "open", `https://github.com/${mock.REPO}/issues/800`]);
+  assert.match(commentsOn(800)[0], /^\*\*1 more phone has this too\*\*\n\n- Galaxy S26 Ultra, Android 16: Instagram 460\.0\.0\.45\.74, patches v2\.0\.0\n/);
+  await same(a, 800, onVersion("v2.0.0"));
+  // What isn't a phone or a version doesn't go out.
+  await same(b, 800, { app: "Instagram @you", patches: "https://example.com", model: "See example.com/x @you", android: "Android 16" });
+  assert.strictEqual(commentsOn(800).length, 1, "still one comment");
+  assert.match(commentsOn(800)[0], /\*\*2 more phones have this too\*\*[^]*\n- Android 16\n/);
+  assert.ok(!/example|@/.test(commentsOn(800)[0]), commentsOn(800)[0]);
+  assert.ok(!JSON.stringify([...github.state.comments.values()]).includes(a));
+
+  assert.deepStrictEqual((await call(s, "GET", "/api/community/bugs/same", own(a))).json.items.map((i) => i.issue), [800]);
+  assert.deepStrictEqual((await call(s, "GET", "/api/community/bugs", own(a))).json.same.map((i) => i.issue), [800]);
+  assert.deepStrictEqual((await call(s, "GET", "/api/community/bugs/same?app=x", own(a))).json.items, []);
+
+  // Refused: old patches, a closed issue, another app's, your own report's.
+  assert.match((await same(install(), 800, onVersion("v1.9.0"))).json.message, /v2\.0\.0 is out/);
+  assert.match((await same(a, 801, onVersion("v2.0.0"))).json.message, /was closed/);
+  assert.match((await same(a, 800, onVersion("v2.0.0"), "x")).json.message, /was closed/);
+  const mine = (await sendReport(s, report({ install: a, phone: onVersion("v2.0.0"), others: [] }))).json;
+  assert.match((await same(a, mine.issue, onVersion("v2.0.0"))).json.message, /yours already/);
+
+  // Closed with the release that fixed it: the app hears about it.
+  github.state.issues.get(800).state = "closed";
+  await hook(s, "issues", { action: "closed", repository, issue: { number: 800, title: "bug: The bar hides", state_reason: "completed" } });
+  await hook(s, "release", { action: "published", repository, release: releases(["v2.0.1", `* **Instagram:** It stays ${ref(800)}`])[0] });
+  const now = (await call(s, "GET", "/api/community/bugs/same", own(a))).json.items[0];
+  assert.deepStrictEqual([now.state, now.fixedIn], ["fixed", "v2.0.1"]);
+
+  // Taken back: off the comment, and the last one takes the comment along.
+  assert.strictEqual((await call(s, "DELETE", "/api/community/bugs/same/800", own(b))).status, 204);
+  assert.match(commentsOn(800)[0], /1 more phone has/);
+  assert.strictEqual((await call(s, "DELETE", "/api/community/bugs/same", own(a))).status, 204);
+  assert.deepStrictEqual(commentsOn(800), []);
+  assert.deepStrictEqual((await call(s, "GET", "/api/community/bugs/same", own(a))).json.items, []);
+});
+
+test("I have this too while GitHub is down, and ten a day", async () => {
+  const s = await withReleases([]);
+  for (let n = 810; n < 821; n++) issueThere(n, `bug: Number ${n} is broken`);
+  const who = install();
+  const same = (n) => call(s, "POST", `/api/community/bugs/same/${n}`, { body: { install: who, phone: onVersion("v2.0.0") } });
+  github.state.failEdits = true;
+  try {
+    assert.strictEqual((await same(810)).status, 200, "kept, and told GitHub later");
+    assert.deepStrictEqual(commentsOn(810), []);
+  } finally {
+    github.state.failEdits = false;
+  }
+  await call(s, "POST", "/api/crons/bug-publish", { token: s.admin });
+  for (let i = 0; i < 50 && !commentsOn(810).length; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.strictEqual(commentsOn(810).length, 1);
+  for (let n = 811; n < 820; n++) assert.strictEqual((await same(n)).status, 200, String(n));
+  assert.strictEqual((await same(820)).status, 429);
+  assert.strictEqual((await same(815)).status, 200, "already on that one");
+});
+
+const CRASH = { feature: "Instagram closed", patch: "Unknown patch", last: true, error: "SIGSEGV (SEGV_MAPERR); glass: top edge",
+  frames: ["android::SurfaceComposerClient::Transaction::registerSurfaceControlForCallback(android::sp<android::SurfaceControl> const&)+120 (libgui.so)",
+    "android::SurfaceComposerClient::Transaction::setPosition(android::sp<android::SurfaceControl> const&, float, float)+60 (libgui.so)",
+    "android::nativeSetPosition(_JNIEnv*, _jclass*, long, long, float, float)+104 (libandroid_runtime.so)"] };
+const crashReport = (extra, crash) => report(Object.assign({ title: "Instagram closed unexpectedly", patch: "Unknown patch", others: [],
+  stopped: [Object.assign({}, CRASH, crash)] }, extra));
+
+test("the same crash again goes to the issue that is there, as a comment that can be deleted", async () => {
+  const s = await withReleases([]);
+  const first = crashReport();
+  const sentFirst = await sendReport(s, first);
+  assert.strictEqual(sentFirst.status, 200, sentFirst.text);
+  const a = sentFirst.json;
+  // The same place, with other offsets and something else on the glass.
+  const other = crashReport({ what: "It closed when I opened a reel from a chat." }, { error: "SIGSEGV (SEGV_ACCERR); glass: share sheet",
+    frames: CRASH.frames.map((f) => f.replace(/\+\d+/, "+77")) });
+  const before = github.state.issues.size;
+  const sentOther = await sendReport(s, other);
+  assert.strictEqual(sentOther.status, 200, sentOther.text);
+  const b = sentOther.json;
+  assert.strictEqual(github.state.issues.size, before, "no second issue");
+  assert.deepStrictEqual([b.state, b.issue, b.url], ["open", a.issue, a.url]);
+  assert.match(commentsOn(a.issue)[0], /^\*\*The same crash on another phone\*\*[^]*opened a reel from a chat[^]*Galaxy S26 Ultra/);
+
+  // Somewhere else, another kind, a report about something else with that crash along, nothing to go by, another app.
+  const apart = [crashReport({}, { frames: ["a.b(:1)", "a.c(:2)"] }), crashReport({}, { error: "SIGABRT" }),
+    crashReport({ title: "The bar covers the keyboard" }), crashReport({}, { frames: [] }),
+    crashReport({ app: "x", title: "X closed unexpectedly" }, { feature: "X closed" })];
+  for (const data of apart) assert.notStrictEqual((await sendReport(s, data)).json.issue, a.issue);
+
+  // Both follow the issue.
+  await hook(s, "issue_comment", { action: "created", repository, issue: { number: a.issue },
+    comment: { id: 5, body: "On it", user: { login: "southstar21dev" }, author_association: "OWNER", created_at: "2026-12-30T10:00:00Z" } });
+  assert.deepStrictEqual((await call(s, "GET", "/api/community/bugs/" + b.id, { headers: { "X-Install": other.install } })).json.replies.length, 1);
+
+  // The first one deletes theirs: the other's comment stays, on an issue that stays open.
+  const drop = (r, data) => call(s, "DELETE", "/api/community/bugs/" + r.id, { headers: { "X-Install": data.install } });
+  assert.strictEqual((await drop(a, first)).status, 204);
+  const issue = github.state.issues.get(a.issue);
+  assert.strictEqual(issue.state, "open");
+  assert.match(issue.body, /^Removed by the reporter\./);
+  assert.ok(!JSON.stringify(issue).includes("SEGV"));
+  assert.strictEqual((await drop(b, other)).status, 204);
+  assert.deepStrictEqual(commentsOn(a.issue), ["Removed by the reporter."]);
+});
+
+test("the tracker sees which issue a crash would join before it's approved", async () => {
+  const s = await withReleases([], { BUG_REVIEW: "" });
+  const first = (await sendReport(s, crashReport())).json;
+  await approve(s, first.id);
+  await sendReport(s, crashReport());
+  const queue = (await call(s, "GET", "/api/community/review/bugs/queue", { headers: { "X-Review-Key": REVIEW_KEY } })).json;
+  const number = queue.recent[0].issue;
+  assert.ok(number > 0);
+  assert.deepStrictEqual([queue.items.length, queue.items[0].joins, queue.recent[0].joins], [1, number, 0]);
+  assert.match(queue.items[0].subtitle, new RegExp(`^Same crash as #${number}, `));
+});
+
+test("an outdated report through GitHub's form gets one comment and stays open", async () => {
+  const s = await withReleases(releases(["v2.1.0-dev.1"], ["v2.0.0"]));
+  const body = (v) => `### App\n\nInstagram\n\n### Patches version\n\n${v}\n\n### Phone\n\nPixel 9`;
+  const opened = (number, v, more) => hook(s, "issues", { action: "opened", repository,
+    issue: issueThere(number, "bug: It broke", Object.assign({ body: body(v), user: { login: "someone", type: "User" } }, more)) });
+  await opened(850, "v1.9.1");
+  await opened(850, "v1.9.1");
+  assert.strictEqual(commentsOn(850).length, 1);
+  assert.match(commentsOn(850)[0], /patches v1\.9\.1, and v2\.0\.0 is the newest version/);
+  assert.strictEqual(github.state.issues.get(850).state, "open");
+  await opened(851, "2.0.0-dev.3 (Manager)");
+  assert.strictEqual(commentsOn(851).length, 1);
+  await opened(852, "v2.0.0");
+  await opened(853, "v2.1.0-dev.1");
+  await opened(854, "the newest");
+  await opened(855, "v1.0.0", { labels: ["enhancement"] });
+  await opened(856, "v1.0.0", { labels: ["bug", "from the app"] });
+  for (const n of [852, 853, 854, 855, 856]) assert.deepStrictEqual(commentsOn(n), [], String(n));
+});
+
+test("Chrome's reports are taken", async () => {
+  const s = await withReleases([]);
+  const sent = await sendReport(s, report({ app: "chrome", others: [] }));
+  assert.strictEqual(sent.status, 200, sent.text);
+  assert.ok(github.state.issues.get(sent.json.issue).labels.includes("Chrome"));
+});
+
+test("the status pages say the same, for people", async () => {
+  const s = await withReleases(releases(["v2.1.0-dev.1", "* **Chrome:** A floating <b>bar</b>"], ["v2.0.0", NOTES_2]));
+  issueThere(900, "bug: One");
+  await call(s, "POST", "/api/community/review/health", { headers: { "X-Review-Key": REVIEW_KEY },
+    body: { app: "x", patch: "Navigation bar", part: "Floating bar", level: "fixing", message: "It hides too early.", active: true } });
+  // The list of app versions not known: nothing is said about it, least of all that an app isn't there.
+  const list = github.state.patches["v2.0.0"];
+  delete github.state.patches["v2.0.0"];
+  const unknown = await call(s, "GET", "/status/instagram");
+  assert.ok(unknown.status === 200 && !/Made for|Not in/.test(unknown.text), unknown.text);
+  github.state.patches["v2.0.0"] = list;
+  await hook(s, "release", { action: "edited", repository, release: releases(["v2.0.0"])[0] });
+  const all = await call(s, "GET", "/status");
+  assert.strictEqual(all.status, 200);
+  assert.match(all.text, /v2\.0\.0 is the newest version, from 29 December 2026\. v2\.1\.0-dev\.1 is being tested\./);
+  for (const id of Object.keys(APPS)) assert.ok(all.text.includes(`href="/status/${id}"`), id);
+  const ig = await call(s, "GET", "/status/instagram");
+  assert.match(ig.text, /No known issues[^]*Made for Instagram 460\.0\.0\.45\.74[^]*1 open bug report/);
+  const x = await call(s, "GET", "/status/x");
+  assert.match(x.text, /1 known issue[^]*Being fixed: Navigation bar, Floating bar[^]*It hides too early\./);
+  const chrome = await call(s, "GET", "/status/chrome");
+  assert.match(chrome.text, /Not in v2\.0\.0 yet[^]*A floating &lt;b&gt;bar/);
+  assert.strictEqual((await call(s, "GET", "/status/tiktok")).status, 404);
 });

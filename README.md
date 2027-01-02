@@ -8,7 +8,19 @@ A theme is a glass bar look as its build code, and the code says whose it is: `S
 
 ## Reports
 
-`POST /api/community/bugs` takes `app` (`instagram`, `youtubemusic`, `reddit`, `x`, `youtube` or `pinterest`; `instagram` when left out) and `kind` (`bug` or `suggestion`; `bug` when left out). A suggestion needn't name a patch, and keeps no phone details beyond the app's and the patches' version. The lists (`GET /api/community/bugs`, `/bugs/open`, `/bugs/known`) take `?app=` and `&kind=` (`all` too), and show Instagram's bugs without them.
+`POST /api/community/bugs` takes `app` (`instagram`, `youtubemusic`, `reddit`, `x`, `youtube`, `pinterest` or `chrome`; `instagram` when left out) and `kind` (`bug` or `suggestion`; `bug` when left out). A suggestion needn't name a patch, and keeps no phone details beyond the app's and the patches' version. The lists (`GET /api/community/bugs`, `/bugs/open`, `/bugs/known`) take `?app=` and `&kind=` (`all` too), and show Instagram's bugs without them.
+
+Fewer reports about the same thing:
+
+- A bug report from patches older than the newest stable release isn't taken. The answer is a sentence that says how to update, which every released version of the app shows as it is. Pre-releases newer than that are fine, and so is a report without a version. When GitHub can't say what the newest release is, every report is taken.
+- `GET /api/community/bugs/open` also lists the issues fixed in the last 120 days (`fixed`), with the first release that has the fix (`fixedIn`) and the first stable one (`fixedStable`, empty while there is none). Both come from the issue numbers in the release notes.
+- `POST /api/community/bugs/same/{issue}` is "I have this too": the phone is added to that issue, in one comment by the bot that changes as phones come and go. It isn't reviewed, so only what looks like a phone's name or a version goes out. `GET` and `DELETE` on `/api/community/bugs/same` list and take back.
+- A crash report whose crash is on an open issue already becomes a comment there when it's approved. The review queue says so (`joins`).
+- A bug from GitHub's own form with an old "Patches version" gets one comment about updating. It stays open.
+
+## Updates and known issues
+
+`GET /api/community/status?app=x` gives the newest stable release and pre-release, the app versions the stable one is made for, what the last releases changed in that app, and its health messages. `/status` and `/status/x` are the same as pages for people. Releases are looked up on GitHub at most every 10 minutes, and again when the `release` webhook says something changed.
 
 ## Status
 

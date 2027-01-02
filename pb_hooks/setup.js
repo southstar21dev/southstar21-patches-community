@@ -76,6 +76,8 @@ function apply(app) {
     { label: "POST /api/community/github/webhook", audience: "", duration: 60, maxRequests: 120 },
     { label: "POST /api/community/", audience: "", duration: 60, maxRequests: 30 },
     { label: "/t/", audience: "", duration: 60, maxRequests: 60 },
+    { label: "/status", audience: "", duration: 60, maxRequests: 60 },
+    { label: "/status/", audience: "", duration: 60, maxRequests: 60 },
     { label: "/review/", audience: "", duration: 60, maxRequests: 60 },
     { label: "/api/", audience: "", duration: 10, maxRequests: 300 },
   ];

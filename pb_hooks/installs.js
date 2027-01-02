@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The install's random id as it's kept: only ever a one-way hash.
 //
-//   HASH_KEY   at least 32 characters. With it, theme adds, theme reports and bug reports each get a
-//              hash of their own, so not even someone with the database can tell that they came
-//              from one phone. Left out: one hash for all three, as before.
+//   HASH_KEY   at least 32 characters. With it, theme adds, theme reports, bug reports and "I have this too"
+//              each get a hash of their own, so not even someone with the database can tell that they came
+//              from one phone. Left out: one hash for all four, as before.
 //
 // Set it once and keep a copy somewhere safe, apart from the backups. With another key, or without
 // it, phones don't find their reports any more, so the server doesn't start without a key it needs.
 
-const TABLES = ["adds", "reports", "bug_reports"];
+const TABLES = ["adds", "reports", "bug_reports", "same_here"];
 
 function key() {
   return ($os.getenv("HASH_KEY") || "").trim();
